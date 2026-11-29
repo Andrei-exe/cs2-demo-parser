@@ -8,7 +8,7 @@ const selectedFile = ref(null)
 const matchData = ref(null)
 const fromCache = ref(false) // the server already had this demo parsed
 const errorMsg = ref('')
-const sortKey = ref('total_damage')
+const sortKey = ref('adr')
 
 // Where the current analysis is: idle -> uploading -> queued -> running -> idle
 const phase = ref('idle')
@@ -132,7 +132,14 @@ const columns = [
   { key: 'deaths', label: 'D', color: 'text-rose-400' },
   { key: 'assists', label: 'A', color: 'text-zinc-300' },
   { key: 'headshot_percentage', label: 'HS%', color: 'text-amber-300', suffix: '%' },
-  { key: 'total_damage', label: 'DMG', color: 'text-white font-semibold' },
+  {
+    key: 'adr',
+    label: 'ADR',
+    title: 'Average damage per round of the match (like the in-game scoreboard)',
+    color: 'text-white font-semibold',
+    decimals: 1
+  },
+  { key: 'total_damage', label: 'DMG', color: 'text-zinc-300' },
   { key: 'utility_damage', label: 'Utility DMG', color: 'text-zinc-300' },
   { key: 'enemies_flashed', label: 'Flashed', color: 'text-sky-300' },
   // Opening duels: first kill of each round. "duel" cells render kills–deaths, sorted by kills.
@@ -150,6 +157,19 @@ const columns = [
     type: 'entryRate'
   }
 ]
+
+const cellValue = (player, col) => {
+  const value = player[col.key] ?? 0
+  return col.decimals ? value.toFixed(col.decimals) : value
+}
+
+const totalRounds = computed(() => matchData.value?.rounds?.length ?? 0)
+
+// Only set for players who missed rounds (left early, joined late), so a low ADR is explained
+const partialRounds = (player) => {
+  const played = player.rounds_played ?? 0
+  return played < totalRounds.value ? `${played}/${totalRounds.value} rds` : ''
+}
 
 const openingDuels = (player) => (player.opening_kills ?? 0) + (player.opening_deaths ?? 0)
 
@@ -343,7 +363,7 @@ const winnerSide = computed(() => {
           </div>
 
           <div class="overflow-x-auto">
-            <table class="w-full min-w-[880px] table-fixed text-left text-sm">
+            <table class="w-full min-w-[960px] table-fixed text-left text-sm">
               <thead>
                 <tr class="bg-zinc-950/50 text-xs text-zinc-400">
                   <th class="w-52 px-6 py-3 font-medium">Player</th>
@@ -373,7 +393,16 @@ const winnerSide = computed(() => {
                   :key="player.steam_id"
                   class="transition-colors hover:bg-zinc-800/60"
                 >
-                  <td class="truncate px-6 py-3 font-medium text-white" :title="player.name">{{ player.name }}</td>
+                  <td class="truncate px-6 py-3 font-medium text-white" :title="player.name">
+                    {{ player.name }}
+                    <span
+                      v-if="partialRounds(player)"
+                      class="ml-1 text-xs font-normal text-zinc-500"
+                      title="Rounds played out of the match total (left early or joined late)"
+                    >
+                      {{ partialRounds(player) }}
+                    </span>
+                  </td>
                   <td
                     v-for="col in columns"
                     :key="col.key"
@@ -390,7 +419,7 @@ const winnerSide = computed(() => {
                       <span v-if="openingDuels(player) === 0" class="text-zinc-600" title="No opening duels">—</span>
                       <span v-else :class="entryRateClass(player)">{{ player.opening_success }}%</span>
                     </template>
-                    <template v-else>{{ player[col.key] ?? 0 }}{{ col.suffix || '' }}</template>
+                    <template v-else>{{ cellValue(player, col) }}{{ col.suffix || '' }}</template>
                   </td>
                 </tr>
               </tbody>

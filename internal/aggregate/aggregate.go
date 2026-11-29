@@ -37,7 +37,9 @@ func Players(matches []*models.MatchStats) []*models.PlayerTotals {
 				t.Name = p.Name
 			}
 			t.Matches++
-			t.Rounds += len(m.Rounds)
+			// Rounds actually played, unlike the per-match ADR (all match rounds,
+			// like the scoreboard): one early leave shouldn't drag down a profile
+			t.Rounds += p.RoundsPlayed
 
 			t.Kills += p.Kills
 			t.Deaths += p.Deaths

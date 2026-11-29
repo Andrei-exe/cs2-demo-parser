@@ -20,14 +20,14 @@ func TestPlayersSumsAcrossMatches(t *testing.T) {
 	m1 := &models.MatchStats{
 		Rounds: rounds(20),
 		Players: map[uint64]*models.PlayerStats{
-			alice: {Name: "alice_old", Kills: 20, Deaths: 10, Assists: 3, TotalDamage: 2000, Headshots: 10, OpeningKills: 3, OpeningDeaths: 1},
-			bob:   {Name: "bob", Kills: 10, Deaths: 15, TotalDamage: 1000, Headshots: 2},
+			alice: {Name: "alice_old", Kills: 20, Deaths: 10, Assists: 3, TotalDamage: 2000, Headshots: 10, OpeningKills: 3, OpeningDeaths: 1, RoundsPlayed: 20},
+			bob:   {Name: "bob", Kills: 10, Deaths: 15, TotalDamage: 1000, Headshots: 2, RoundsPlayed: 20},
 		},
 	}
 	m2 := &models.MatchStats{
 		Rounds: rounds(30),
 		Players: map[uint64]*models.PlayerStats{
-			alice: {Name: "alice", Kills: 30, Deaths: 10, Assists: 2, TotalDamage: 3000, Headshots: 5, OpeningKills: 1, OpeningDeaths: 3},
+			alice: {Name: "alice", Kills: 30, Deaths: 10, Assists: 2, TotalDamage: 3000, Headshots: 5, OpeningKills: 1, OpeningDeaths: 3, RoundsPlayed: 30},
 		},
 	}
 
@@ -93,5 +93,40 @@ func TestPlayersNoDeathsNoRounds(t *testing.T) {
 func TestPlayersEmpty(t *testing.T) {
 	if got := Players(nil); len(got) != 0 {
 		t.Errorf("got %d players from no matches", len(got))
+	}
+}
+
+func TestPlayersADRUsesRoundsPlayed(t *testing.T) {
+	const sub, starter = 1, 2
+
+	// A 30-round match where the sub only came in for the last 10 rounds
+	m := &models.MatchStats{
+		Rounds: rounds(30),
+		Players: map[uint64]*models.PlayerStats{
+			sub:     {Name: "sub", TotalDamage: 1000, RoundsPlayed: 10},
+			starter: {Name: "starter", TotalDamage: 2400, RoundsPlayed: 30},
+		},
+	}
+
+	got := Players([]*models.MatchStats{m})
+	if len(got) != 2 {
+		t.Fatalf("got %d players, want 2", len(got))
+	}
+
+	// Sorted by ADR: the sub (100) is ahead of the starter (80)
+	s := got[0]
+	if s.SteamID != sub {
+		t.Fatalf("first player = %d, want the sub (higher ADR)", s.SteamID)
+	}
+	if s.Rounds != 10 {
+		t.Errorf("sub rounds = %d, want 10 (rounds played, not match rounds)", s.Rounds)
+	}
+	// 1000 / 10, not 1000 / 30 = 33.3
+	if s.ADR != 100 {
+		t.Errorf("sub ADR = %v, want 100", s.ADR)
+	}
+
+	if st := got[1]; st.Rounds != 30 || st.ADR != 80 {
+		t.Errorf("starter rounds/ADR = %d/%v, want 30/80", st.Rounds, st.ADR)
 	}
 }

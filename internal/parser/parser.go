@@ -32,6 +32,14 @@ func percentage(total, part int) int {
 	return int(math.Round(perc))
 }
 
+func ratio(a, b, decimals int) float64 {
+	if b == 0 {
+		return 0
+	}
+	scale := math.Pow10(decimals)
+	return math.Round(float64(a)/float64(b)*scale) / scale
+}
+
 // Parses a demo file and returns the stats computed by all analyzers
 func ParseDemo(ctx context.Context, demoFilePath string, onProgress func(float64)) (*models.MatchStats, error) {
 	if err := ctx.Err(); err != nil {
@@ -44,6 +52,7 @@ func ParseDemo(ctx context.Context, demoFilePath string, onProgress func(float64
 		// Combat-related analyzers
 		newScoreAnalyzer(m),
 		newOpeningAnalyzer(m),
+		newRoundsAnalyzer(m),
 
 		// Utility-related analyzers
 		newUtilityAnalyzer(m),
