@@ -1,0 +1,49 @@
+# Shared by both services: logs rotate instead of growing forever
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: "3"
+
+# Shared hardening: no Linux capabilities, no privilege escalation via setuid binaries
+x-hardening: &hardening
+  cap_drop: [ALL]
+  security_opt:
+    - no-new-privileges:true
+
+services:
+  api:
+    build: .
+    command: ["-workers", "2"]
+    <<: *hardening
+    environment:
+      # Soft limit for the Go GC, a bit under mem_limit so the container isn't OOM-killed
+      GOMEMLIMIT: 1800MiB
+    mem_limit: 2g
+    # Go picks GOMAXPROCS from this limit on its own
+    cpus: 4
+    pids_limit: 256
+    volumes:
+      - storage:/data
+    # Shutdown waits up to 10s for HTTP + 30s for running jobs
+    stop_grace_period: 45s
+    logging: *logging
+    restart: unless-stopped
+
+  web:
+    build: ./frontend
+    <<: *hardening
+    # Only reachable from this machine; drop "127.0.0.1:" to open it to the network
+    ports:
+      - "127.0.0.1:8080:8080"
+    # nginx itself uses ~10 MiB; the rest is socket buffers, ~195 MiB at 30 parallel uploads
+    mem_limit: 512m
+    cpus: 1
+    pids_limit: 64
+    depends_on:
+      - api
+    logging: *logging
+    restart: unless-stopped
+
+volumes:
+  storage:

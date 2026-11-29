@@ -1,0 +1,10 @@
+.git
+.github
+.claude
+frontend
+demos
+storage
+uploads
+*.exe
+*.prof
+*.md

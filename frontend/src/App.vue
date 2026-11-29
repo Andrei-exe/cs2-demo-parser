@@ -1,7 +1,8 @@
 <script setup>
 import { ref, computed, onBeforeUnmount } from 'vue'
 
-const API_URL = 'http://localhost:3000'
+// Same origin: Vite's dev proxy (npm run dev) or nginx (Docker) forwards /api to the Go server
+const API_URL = ''
 
 const selectedFile = ref(null)
 const matchData = ref(null)

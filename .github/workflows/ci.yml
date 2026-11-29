@@ -90,3 +90,14 @@ jobs:
 
       - name: Build
         run: npm run build
+
+  docker:
+    name: Docker
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      # Only checks that both images build, nothing is pushed
+      - name: Build images
+        run: docker compose build
