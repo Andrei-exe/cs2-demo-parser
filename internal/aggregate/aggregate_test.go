@@ -1,0 +1,97 @@
+package aggregate
+
+import (
+	"testing"
+
+	"cs2-parser/internal/models"
+)
+
+func rounds(n int) []*models.Round {
+	r := make([]*models.Round, n)
+	for i := range r {
+		r[i] = &models.Round{Number: i + 1}
+	}
+	return r
+}
+
+func TestPlayersSumsAcrossMatches(t *testing.T) {
+	const alice, bob = 1, 2
+
+	m1 := &models.MatchStats{
+		Rounds: rounds(20),
+		Players: map[uint64]*models.PlayerStats{
+			alice: {Name: "alice_old", Kills: 20, Deaths: 10, Assists: 3, TotalDamage: 2000, Headshots: 10, OpeningKills: 3, OpeningDeaths: 1},
+			bob:   {Name: "bob", Kills: 10, Deaths: 15, TotalDamage: 1000, Headshots: 2},
+		},
+	}
+	m2 := &models.MatchStats{
+		Rounds: rounds(30),
+		Players: map[uint64]*models.PlayerStats{
+			alice: {Name: "alice", Kills: 30, Deaths: 10, Assists: 2, TotalDamage: 3000, Headshots: 5, OpeningKills: 1, OpeningDeaths: 3},
+		},
+	}
+
+	got := Players([]*models.MatchStats{m1, nil, m2})
+	if len(got) != 2 {
+		t.Fatalf("got %d players, want 2", len(got))
+	}
+
+	a := got[0]
+	if a.SteamID != alice {
+		t.Fatalf("first player = %d, want alice (higher ADR)", a.SteamID)
+	}
+	if a.Name != "alice" {
+		t.Errorf("name = %q, want the one from the last match", a.Name)
+	}
+	if a.Matches != 2 || a.Rounds != 50 {
+		t.Errorf("matches/rounds = %d/%d, want 2/50", a.Matches, a.Rounds)
+	}
+	if a.Kills != 50 || a.Deaths != 20 || a.Assists != 5 {
+		t.Errorf("K/D/A = %d/%d/%d, want 50/20/5", a.Kills, a.Deaths, a.Assists)
+	}
+	if a.KD != 2.5 {
+		t.Errorf("KD = %v, want 2.5", a.KD)
+	}
+	// 5000 damage over 50 rounds, not the average of the two match ADRs (100 and 100)
+	if a.ADR != 100 {
+		t.Errorf("ADR = %v, want 100", a.ADR)
+	}
+	// 15 HS out of 50 kills = 30%; averaging per match would give (50+17)/2 = 33
+	if a.HeadshotPercentage != 30 {
+		t.Errorf("HS%% = %d, want 30", a.HeadshotPercentage)
+	}
+	if a.OpeningSuccess != 50 {
+		t.Errorf("opening success = %d, want 50", a.OpeningSuccess)
+	}
+
+	b := got[1]
+	if b.Matches != 1 || b.Rounds != 20 || b.ADR != 50 {
+		t.Errorf("bob = %+v, want 1 match, 20 rounds, ADR 50", b)
+	}
+}
+
+func TestPlayersNoDeathsNoRounds(t *testing.T) {
+	m := &models.MatchStats{
+		Players: map[uint64]*models.PlayerStats{
+			7: {Name: "x", Kills: 4, TotalDamage: 400},
+		},
+	}
+
+	got := Players([]*models.MatchStats{m})
+	if len(got) != 1 {
+		t.Fatalf("got %d players, want 1", len(got))
+	}
+	if got[0].KD != 4 {
+		t.Errorf("KD with 0 deaths = %v, want 4", got[0].KD)
+	}
+	// A demo where the match never went live has no rounds: no ADR, not a division by zero
+	if got[0].ADR != 0 {
+		t.Errorf("ADR with 0 rounds = %v, want 0", got[0].ADR)
+	}
+}
+
+func TestPlayersEmpty(t *testing.T) {
+	if got := Players(nil); len(got) != 0 {
+		t.Errorf("got %d players from no matches", len(got))
+	}
+}

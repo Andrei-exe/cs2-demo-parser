@@ -1,0 +1,27 @@
+package models
+
+// PlayerTotals sums a player's stats over several matches. Ratios are
+// recomputed from the summed counters, never averaged per match.
+type PlayerTotals struct {
+	SteamID uint64 `json:"steam_id"`
+	Name    string `json:"name"`
+
+	Matches int `json:"matches"`
+	Rounds  int `json:"rounds"`
+
+	Kills              int     `json:"kills"`
+	Deaths             int     `json:"deaths"`
+	Assists            int     `json:"assists"`
+	KD                 float64 `json:"kd"`
+	TotalDamage        int     `json:"total_damage"`
+	ADR                float64 `json:"adr"`
+	Headshots          int     `json:"headshots"`
+	HeadshotPercentage int     `json:"headshot_percentage"`
+
+	UtilityDamage  int `json:"utility_damage"`
+	EnemiesFlashed int `json:"enemies_flashed"`
+
+	OpeningKills   int `json:"opening_kills"`
+	OpeningDeaths  int `json:"opening_deaths"`
+	OpeningSuccess int `json:"opening_success"`
+}
