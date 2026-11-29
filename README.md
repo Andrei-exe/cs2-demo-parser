@@ -254,5 +254,4 @@ docker-compose.yml    api + web services and the storage volume
 - Advanced stats: KAST, multi-kills, clutches, trade kills and an HLTV-style rating.
 - Per-round stats.
 - ADR per player based on the rounds they actually played, not the match's total.
-- Batch mode that recognizes copies of the same demo by their SHA-256 hash and reuses the result cache.
 - Unit tests for `internal/parser`.
