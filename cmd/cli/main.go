@@ -41,9 +41,9 @@ func run() error {
 	memProfile := flag.String("memprofile", "", "write an allocation profile to `file` when done")
 
 	flag.Usage = func() {
-		fmt.Fprintf(flag.CommandLine.Output(), "Usage: go run ./cmd/cli [flags] <demo.dem | folder>...\n\n")
-		fmt.Fprintf(flag.CommandLine.Output(), "One demo prints its full stats as JSON. A folder or several demos are\n")
-		fmt.Fprintf(flag.CommandLine.Output(), "parsed in parallel and printed as per-player totals.\n\nFlags (must come before the paths):\n")
+		_, _ = fmt.Fprintf(flag.CommandLine.Output(), "Usage: go run ./cmd/cli [flags] <demo.dem | folder>...\n\n")
+		_, _ = fmt.Fprintf(flag.CommandLine.Output(), "One demo prints its full stats as JSON. A folder or several demos are\n")
+		_, _ = fmt.Fprintf(flag.CommandLine.Output(), "parsed in parallel and printed as per-player totals.\n\nFlags (must come before the paths):\n")
 		flag.PrintDefaults()
 	}
 	flag.Parse()
@@ -254,12 +254,16 @@ func runBatch(ctx context.Context, demos []string, workers int, asJSON bool) err
 
 func printPlayers(players []*models.PlayerTotals) error {
 	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', tabwriter.AlignRight)
-	fmt.Fprintln(w, "PLAYER\tMAPS\tRNDS\tK\tD\tA\tK/D\tADR\tHS%\tOPEN K-D\tUTIL DMG\tFLASHED\t")
+	if _, err := fmt.Fprintln(w, "PLAYER\tMAPS\tRNDS\tK\tD\tA\tK/D\tADR\tHS%\tOPEN K-D\tUTIL DMG\tFLASHED\t"); err != nil {
+		return err
+	}
 	for _, p := range players {
-		fmt.Fprintf(w, "%s\t%d\t%d\t%d\t%d\t%d\t%.2f\t%.1f\t%d\t%d-%d\t%d\t%d\t\n",
+		if _, err := fmt.Fprintf(w, "%s\t%d\t%d\t%d\t%d\t%d\t%.2f\t%.1f\t%d\t%d-%d\t%d\t%d\t\n",
 			p.Name, p.Matches, p.Rounds, p.Kills, p.Deaths, p.Assists,
 			p.KD, p.ADR, p.HeadshotPercentage,
-			p.OpeningKills, p.OpeningDeaths, p.UtilityDamage, p.EnemiesFlashed)
+			p.OpeningKills, p.OpeningDeaths, p.UtilityDamage, p.EnemiesFlashed); err != nil {
+			return err
+		}
 	}
 	return w.Flush()
 }
