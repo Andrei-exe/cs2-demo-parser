@@ -31,4 +31,7 @@ type PlayerTotals struct {
 	Rounds3K int `json:"3k"`
 	Rounds4K int `json:"4k"`
 	Rounds5K int `json:"5k"`
+
+	TradeKills   int `json:"trade_kills"`
+	TradedDeaths int `json:"traded_deaths"`
 }

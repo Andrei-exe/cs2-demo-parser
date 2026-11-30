@@ -110,6 +110,19 @@ func TestPlayersSumsMultiKills(t *testing.T) {
 	}
 }
 
+func TestPlayersSumsTrades(t *testing.T) {
+	m1 := &models.MatchStats{Players: map[uint64]*models.PlayerStats{1: {TradeKills: 3, TradedDeaths: 2}}}
+	m2 := &models.MatchStats{Players: map[uint64]*models.PlayerStats{1: {TradeKills: 1, TradedDeaths: 4}}}
+
+	got := Players([]*models.MatchStats{m1, m2})
+	if len(got) != 1 {
+		t.Fatalf("got %d players, want 1", len(got))
+	}
+	if p := got[0]; p.TradeKills != 4 || p.TradedDeaths != 6 {
+		t.Errorf("trade kills/traded deaths = %d/%d, want 4/6", p.TradeKills, p.TradedDeaths)
+	}
+}
+
 func TestPlayersEmpty(t *testing.T) {
 	if got := Players(nil); len(got) != 0 {
 		t.Errorf("got %d players from no matches", len(got))

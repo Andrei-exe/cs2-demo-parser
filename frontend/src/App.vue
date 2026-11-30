@@ -13,7 +13,7 @@ const errorMsg = ref('')
 // Each tab remembers its own sort column.
 const tabs = [
   { id: 'overview', label: 'Overview', minWidth: 'min-w-[640px]' },
-  { id: 'advanced', label: 'Advanced', minWidth: 'min-w-[960px]' }
+  { id: 'advanced', label: 'Advanced', minWidth: 'min-w-[1100px]' }
 ]
 const activeTab = ref('overview')
 const sortKeys = ref({ overview: 'adr', advanced: 'multi_kills' })
@@ -183,6 +183,20 @@ const advancedColumns = [
     width: 'w-44',
     sortValue: (p) => [5, 4, 3, 2].reduce((acc, n) => acc * 100 + (p[`${n}k`] ?? 0), 0)
   },
+  // Trades: revenge within 5 seconds of a teammate's death
+  {
+    key: 'trade_kills',
+    label: 'Trade K',
+    title: 'Trade kills: killed the enemy who had just killed a teammate (within 5s)',
+    color: 'text-emerald-400',
+    divider: true
+  },
+  {
+    key: 'traded_deaths',
+    label: 'Traded',
+    title: 'Traded deaths: died and a teammate killed the killer within 5s',
+    color: 'text-zinc-300'
+  },
   { key: 'total_damage', label: 'DMG', color: 'text-zinc-300', divider: true },
   { key: 'utility_damage', label: 'Utility DMG', color: 'text-zinc-300' },
   { key: 'enemies_flashed', label: 'Flashed', color: 'text-sky-300' }
@@ -287,7 +301,7 @@ const winnerSide = computed(() => {
 
 <template>
   <div class="min-h-screen bg-zinc-950 px-4 py-10 text-zinc-100">
-    <div class="mx-auto max-w-5xl">
+    <div class="mx-auto max-w-6xl">
       <!-- Header -->
       <header class="mb-8">
         <h1 class="text-3xl font-bold tracking-tight">CS2 Demo Analyzer</h1>
@@ -440,7 +454,7 @@ const winnerSide = computed(() => {
             <table class="w-full table-fixed text-left text-sm" :class="tableMinWidth">
               <thead>
                 <tr class="bg-zinc-950/50 text-xs text-zinc-400">
-                  <th class="w-52 px-6 py-3 font-medium">Player</th>
+                  <th class="w-48 px-6 py-3 font-medium">Player</th>
                   <th
                     v-for="col in columns"
                     :key="col.key"

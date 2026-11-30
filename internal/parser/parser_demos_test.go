@@ -72,6 +72,7 @@ func TestParseDemoInvariants(t *testing.T) {
 
 			checkRoundEvents(t, m.Rounds)
 			checkMultiKills(t, m)
+			checkTrades(t, m)
 		})
 	}
 }
@@ -100,6 +101,44 @@ func checkMultiKills(t *testing.T, m *models.MatchStats) {
 		if weighted != logged[id] {
 			t.Errorf("player %d (%s): 1k..5k add up to %d kills, log has %d enemy kills", id, p.Name, weighted, logged[id])
 		}
+	}
+}
+
+// checkTrades checks the trade counters against the kill log: a player can't
+// trade more than his enemy kills or be traded more than he died, and every
+// trade kill avenges at least one death.
+func checkTrades(t *testing.T, m *models.MatchStats) {
+	t.Helper()
+
+	enemyKills := make(map[uint64]int)
+	deaths := make(map[uint64]int)
+	for _, r := range m.Rounds {
+		for _, k := range r.Kills {
+			if isEnemyKill(k) {
+				enemyKills[k.Killer]++
+			}
+			deaths[k.Victim]++
+		}
+	}
+
+	tradeKills, tradedDeaths := 0, 0
+	for id, p := range m.Players {
+		if p.TradeKills > enemyKills[id] {
+			t.Errorf("player %d (%s): %d trade kills, only %d enemy kills", id, p.Name, p.TradeKills, enemyKills[id])
+		}
+		if p.TradedDeaths > deaths[id] {
+			t.Errorf("player %d (%s): %d traded deaths, only %d deaths", id, p.Name, p.TradedDeaths, deaths[id])
+		}
+		tradeKills += p.TradeKills
+		tradedDeaths += p.TradedDeaths
+	}
+
+	if tradeKills > tradedDeaths {
+		t.Errorf("%d trade kills but only %d traded deaths", tradeKills, tradedDeaths)
+	}
+	// Any real match has trades; zero means the analyzer isn't running
+	if tradeKills == 0 {
+		t.Error("no trade kills in the whole match")
 	}
 }
 

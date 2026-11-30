@@ -55,6 +55,7 @@ func ParseDemo(ctx context.Context, demoFilePath string, onProgress func(float64
 		newRoundsAnalyzer(m),
 		newKillsAnalyzer(m),
 		newMultiKillAnalyzer(),
+		newTradeAnalyzer(),
 
 		// Utility-related analyzers
 		newUtilityAnalyzer(m),
