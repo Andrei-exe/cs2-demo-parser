@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"cs2-parser/internal/models"
 )
 
 // TestParseDemoInvariants parses real demos and checks properties that must
@@ -67,6 +69,70 @@ func TestParseDemoInvariants(t *testing.T) {
 			if most != n {
 				t.Errorf("max rounds played = %d, want %d (every round should have someone who played it)", most, n)
 			}
+
+			checkRoundEvents(t, m.Rounds)
 		})
+	}
+}
+
+// checkRoundEvents checks the per-round roster and kill log.
+func checkRoundEvents(t *testing.T, rounds []*models.Round) {
+	t.Helper()
+
+	kills := 0
+	for _, r := range rounds {
+		kills += len(r.Kills)
+
+		if r.Players == nil || r.Kills == nil {
+			t.Errorf("round %d: players/kills is nil (would be null in JSON)", r.Number)
+		}
+
+		// Roster: sorted by SteamID with no duplicates, everyone on a side
+		inRound := make(map[uint64]models.RoundPlayer, len(r.Players))
+		for i, p := range r.Players {
+			if i > 0 && r.Players[i-1].SteamID >= p.SteamID {
+				t.Errorf("round %d: players not sorted/unique at index %d", r.Number, i)
+			}
+			if p.Team != "CT" && p.Team != "T" {
+				t.Errorf("round %d: player %d has team %q", r.Number, p.SteamID, p.Team)
+			}
+			inRound[p.SteamID] = p
+		}
+		if len(r.Players) == 0 {
+			t.Errorf("round %d: no players", r.Number)
+		}
+
+		// Kill log: in time order, everyone dies at most once, and the dead didn't survive
+		dead := make(map[uint64]bool)
+		for i, k := range r.Kills {
+			if k.Time < 0 {
+				t.Errorf("round %d kill %d: negative time %v", r.Number, i, k.Time)
+			}
+			if i > 0 && k.Time < r.Kills[i-1].Time {
+				t.Errorf("round %d kill %d: time %v before previous kill %v", r.Number, i, k.Time, r.Kills[i-1].Time)
+			}
+			if k.Victim == 0 {
+				t.Errorf("round %d kill %d: no victim", r.Number, i)
+				continue
+			}
+			if dead[k.Victim] {
+				t.Errorf("round %d: player %d died twice", r.Number, k.Victim)
+			}
+			dead[k.Victim] = true
+
+			if p, ok := inRound[k.Victim]; ok {
+				if p.Survived {
+					t.Errorf("round %d: player %d died but is marked as survived", r.Number, k.Victim)
+				}
+				if p.Team != k.VictimTeam {
+					t.Errorf("round %d: victim %d team %q in kill, %q in roster", r.Number, k.Victim, k.VictimTeam, p.Team)
+				}
+			}
+		}
+	}
+
+	// Catches an analyzer that is written but never added to ParseDemo
+	if kills == 0 {
+		t.Error("no kills recorded in the whole match")
 	}
 }

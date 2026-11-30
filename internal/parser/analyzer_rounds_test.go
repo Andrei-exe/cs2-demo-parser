@@ -1,6 +1,7 @@
 package parser
 
 import (
+	"slices"
 	"testing"
 
 	"cs2-parser/internal/models"
@@ -12,7 +13,7 @@ func setPresent(a *roundsAnalyzer, ids ...uint64) {
 	clear(a.present)
 	for _, id := range ids {
 		a.m.player(id, "")
-		a.present[id] = struct{}{}
+		a.present[id] = "CT"
 	}
 }
 
@@ -26,12 +27,12 @@ func TestRoundsAnalyzerCountsRoundsPlayed(t *testing.T) {
 	for range 3 {
 		a.OnRoundStart(&models.Round{})
 		setPresent(a, starter, leaver)
-		a.OnRoundEnd(&models.Round{})
+		a.commit(&models.Round{}, nil)
 	}
 	for range 2 {
 		a.OnRoundStart(&models.Round{})
 		setPresent(a, starter, sub)
-		a.OnRoundEnd(&models.Round{})
+		a.commit(&models.Round{}, nil)
 	}
 
 	want := map[uint64]int{starter: 5, sub: 2, leaver: 3}
@@ -48,11 +49,53 @@ func TestRoundsAnalyzerRoundStartClearsSnapshot(t *testing.T) {
 
 	setPresent(a, 1)
 	a.OnRoundStart(&models.Round{})
-	a.OnRoundEnd(&models.Round{})
+	a.commit(&models.Round{}, nil)
 
 	// Nobody was snapshotted after the round started, so nobody played it
 	if got := m.data.Players[1].RoundsPlayed; got != 0 {
 		t.Errorf("rounds played = %d, want 0 (snapshot from before round start)", got)
+	}
+}
+
+func TestRoundsAnalyzerCommitPlayers(t *testing.T) {
+	m := newMatch()
+	a := newRoundsAnalyzer(m)
+
+	// Inserted out of order on purpose: the output must still be sorted by SteamID
+	for id, team := range map[uint64]string{30: "T", 10: "CT", 20: "CT"} {
+		m.player(id, "")
+		a.present[id] = team
+	}
+	// 99 is alive but wasn't on a team at freeze time end: not part of the round
+	alive := map[uint64]bool{10: true, 30: true, 99: true}
+
+	r := &models.Round{}
+	a.commit(r, alive)
+
+	want := []models.RoundPlayer{
+		{SteamID: 10, Team: "CT", Survived: true},
+		{SteamID: 20, Team: "CT", Survived: false},
+		{SteamID: 30, Team: "T", Survived: true},
+	}
+	if !slices.Equal(r.Players, want) {
+		t.Errorf("round players = %+v, want %+v", r.Players, want)
+	}
+	for _, id := range []uint64{10, 20, 30} {
+		if got := m.data.Players[id].RoundsPlayed; got != 1 {
+			t.Errorf("player %d rounds played = %d, want 1", id, got)
+		}
+	}
+}
+
+func TestRoundsAnalyzerCommitEmptyRound(t *testing.T) {
+	a := newRoundsAnalyzer(newMatch())
+
+	r := &models.Round{}
+	a.commit(r, nil)
+
+	// Empty, not nil: encoding/json writes a nil slice as null instead of []
+	if r.Players == nil || len(r.Players) != 0 {
+		t.Errorf("round players = %#v, want an empty non-nil slice", r.Players)
 	}
 }
 
@@ -62,7 +105,7 @@ func TestRoundsAnalyzerMatchStartResets(t *testing.T) {
 
 	// Knife round / warmup counted before the match went live
 	setPresent(a, 1, 2)
-	a.OnRoundEnd(&models.Round{})
+	a.commit(&models.Round{}, nil)
 
 	a.OnMatchStart()
 

@@ -2,6 +2,8 @@ package parser
 
 import (
 	"cs2-parser/internal/models"
+	"math"
+	"time"
 
 	dem "github.com/markus-wa/demoinfocs-golang/v5/pkg/demoinfocs"
 	events "github.com/markus-wa/demoinfocs-golang/v5/pkg/demoinfocs/events"
@@ -13,9 +15,15 @@ type match struct {
 	data         *models.MatchStats
 	parser       dem.Parser
 	isLive       bool
+	liveAt       time.Duration
 	currentRound *models.Round
 	roundEnded   bool
 	analyzers    []Analyzer
+}
+
+func (m *match) roundTime() float64 {
+	t := (m.parser.CurrentTime() - m.liveAt).Seconds()
+	return math.Round(t*100) / 100
 }
 
 // Creates an empty match with the players map initialized
@@ -57,7 +65,8 @@ func (m *match) isInRound() bool {
 
 // Opens a new round and lets every analyzer reset its per-round state
 func (m *match) startRound() {
-	m.currentRound = &models.Round{}
+	m.liveAt = m.parser.CurrentTime()
+	m.currentRound = &models.Round{Kills: []models.Kill{}}
 	m.roundEnded = false
 
 	for _, a := range m.analyzers {
@@ -91,6 +100,11 @@ func (m *match) onRoundStart(_ events.RoundStart) {
 	m.startRound()
 }
 
+// Fix case where startRound and freeze end happen on the same tick for the first round
+func (m *match) onFreezetimeEnd(_ events.RoundFreezetimeEnd) {
+	m.liveAt = m.parser.CurrentTime()
+}
+
 // Commits the round only if it's valid
 func (m *match) onRoundEnd(e events.RoundEnd) {
 	defer func() { m.roundEnded = true }()
@@ -119,6 +133,7 @@ func (m *match) onRoundEnd(e events.RoundEnd) {
 func (m *match) register(p dem.Parser) {
 	p.RegisterEventHandler(m.onMatchStart)
 	p.RegisterEventHandler(m.onRoundStart)
+	p.RegisterEventHandler(m.onFreezetimeEnd)
 	p.RegisterEventHandler(m.onRoundEnd)
 	p.RegisterNetMessageHandler(func(info *msg.CSVCMsg_ServerInfo) { m.data.MapName = info.GetMapName() })
 }

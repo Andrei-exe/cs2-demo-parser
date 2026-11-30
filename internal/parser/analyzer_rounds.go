@@ -1,7 +1,9 @@
 package parser
 
 import (
+	"cmp"
 	"cs2-parser/internal/models"
+	"slices"
 
 	dem "github.com/markus-wa/demoinfocs-golang/v5/pkg/demoinfocs"
 	"github.com/markus-wa/demoinfocs-golang/v5/pkg/demoinfocs/events"
@@ -9,13 +11,13 @@ import (
 
 type roundsAnalyzer struct {
 	m       *match
-	present map[uint64]struct{}
+	present map[uint64]string
 }
 
 func newRoundsAnalyzer(m *match) *roundsAnalyzer {
 	return &roundsAnalyzer{
 		m:       m,
-		present: make(map[uint64]struct{}),
+		present: make(map[uint64]string),
 	}
 }
 
@@ -33,15 +35,11 @@ func (a *roundsAnalyzer) onFreezetimeEnd(_ events.RoundFreezetimeEnd) {
 	a.snapshot()
 }
 
-func (a *roundsAnalyzer) OnRoundEnd(_ *models.Round) {
-	for id := range a.present {
-		if p, ok := a.m.data.Players[id]; ok {
-			p.RoundsPlayed++
-		}
-	}
+func (a *roundsAnalyzer) OnRoundEnd(r *models.Round) {
+	a.commit(r, a.aliveNow())
 }
 
-// Fix missing freeze time end signal for the first round
+// Records who is on CT/T right now
 func (a *roundsAnalyzer) snapshot() {
 	clear(a.present)
 	if !a.m.isInRound() {
@@ -51,7 +49,7 @@ func (a *roundsAnalyzer) snapshot() {
 	for _, p := range a.m.parser.GameState().Participants().Playing() {
 		if p != nil && p.SteamID64 != 0 && sideName(p.Team) != "" {
 			a.m.player(p.SteamID64, p.Name)
-			a.present[p.SteamID64] = struct{}{}
+			a.present[p.SteamID64] = sideName(p.Team)
 		}
 	}
 }
@@ -61,6 +59,27 @@ func (a *roundsAnalyzer) OnMatchStart() {
 		p.RoundsPlayed = 0
 	}
 	clear(a.present)
+}
+
+func (a *roundsAnalyzer) aliveNow() map[uint64]bool {
+	players := make(map[uint64]bool)
+	for _, p := range a.m.parser.GameState().Participants().Playing() {
+		if p != nil && p.SteamID64 != 0 && p.IsAlive() {
+			players[p.SteamID64] = true
+		}
+	}
+	return players
+}
+
+func (a *roundsAnalyzer) commit(r *models.Round, alive map[uint64]bool) {
+	r.Players = make([]models.RoundPlayer, 0, len(a.present))
+	for id, team := range a.present {
+		if p, ok := a.m.data.Players[id]; ok {
+			p.RoundsPlayed++
+		}
+		r.Players = append(r.Players, models.RoundPlayer{SteamID: id, Team: team, Survived: alive[id]})
+	}
+	slices.SortFunc(r.Players, func(x, y models.RoundPlayer) int { return cmp.Compare(x.SteamID, y.SteamID) })
 }
 
 func (a *roundsAnalyzer) Register(p dem.Parser) {
