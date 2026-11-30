@@ -8,7 +8,19 @@ const selectedFile = ref(null)
 const matchData = ref(null)
 const fromCache = ref(false) // the server already had this demo parsed
 const errorMsg = ref('')
-const sortKey = ref('adr')
+
+// Scoreboard tabs: the basics first, the deeper stats on a second tab.
+// Each tab remembers its own sort column.
+const tabs = [
+  { id: 'overview', label: 'Overview', minWidth: 'min-w-[640px]' },
+  { id: 'advanced', label: 'Advanced', minWidth: 'min-w-[960px]' }
+]
+const activeTab = ref('overview')
+const sortKeys = ref({ overview: 'adr', advanced: 'multi_kills' })
+const sortKey = computed(() => sortKeys.value[activeTab.value])
+const setSort = (key) => {
+  sortKeys.value[activeTab.value] = key
+}
 
 // Where the current analysis is: idle -> uploading -> queued -> running -> idle
 const phase = ref('idle')
@@ -127,21 +139,26 @@ const uploadDemo = async () => {
 
 onBeforeUnmount(closeStream)
 
-const columns = [
+const kdDiff = (player) => (player.kills ?? 0) - (player.deaths ?? 0)
+
+// Overview: what you read first (KAST and rating go here once the backend has them)
+const overviewColumns = [
   { key: 'kills', label: 'K', color: 'text-emerald-400' },
   { key: 'deaths', label: 'D', color: 'text-rose-400' },
   { key: 'assists', label: 'A', color: 'text-zinc-300' },
-  { key: 'headshot_percentage', label: 'HS%', color: 'text-amber-300', suffix: '%' },
+  { key: 'kd_diff', label: '+/–', title: 'Kills minus deaths', type: 'diff', sortValue: kdDiff },
   {
     key: 'adr',
     label: 'ADR',
     title: 'Average damage per round of the match (like the in-game scoreboard)',
     color: 'text-white font-semibold',
     decimals: 1
-  },
-  { key: 'total_damage', label: 'DMG', color: 'text-zinc-300' },
-  { key: 'utility_damage', label: 'Utility DMG', color: 'text-zinc-300' },
-  { key: 'enemies_flashed', label: 'Flashed', color: 'text-sky-300' },
+  }
+]
+
+// Advanced: how the frags and the damage happened (trades and clutches go here)
+const advancedColumns = [
+  { key: 'headshot_percentage', label: 'HS%', color: 'text-amber-300', suffix: '%' },
   // Opening duels: first kill of each round. "duel" cells render kills–deaths, sorted by kills.
   {
     key: 'opening_kills',
@@ -155,8 +172,44 @@ const columns = [
     label: 'Entry %',
     title: 'Share of opening duels won',
     type: 'entryRate'
-  }
+  },
+  // Multi-kills: rounds with 2+ enemy kills. Sorted by the best one first (5K, then 4K, ...).
+  {
+    key: 'multi_kills',
+    label: 'Multi-kills',
+    title: 'Rounds with 2, 3, 4 or 5 enemy kills',
+    type: 'multiKills',
+    divider: true,
+    width: 'w-44',
+    sortValue: (p) => [5, 4, 3, 2].reduce((acc, n) => acc * 100 + (p[`${n}k`] ?? 0), 0)
+  },
+  { key: 'total_damage', label: 'DMG', color: 'text-zinc-300', divider: true },
+  { key: 'utility_damage', label: 'Utility DMG', color: 'text-zinc-300' },
+  { key: 'enemies_flashed', label: 'Flashed', color: 'text-sky-300' }
 ]
+
+const columnsByTab = { overview: overviewColumns, advanced: advancedColumns }
+const columns = computed(() => columnsByTab[activeTab.value])
+const tableMinWidth = computed(() => tabs.find((t) => t.id === activeTab.value).minWidth)
+
+const diffClass = (value) => {
+  if (value > 0) return 'text-emerald-400'
+  if (value < 0) return 'text-rose-400'
+  return 'text-zinc-400'
+}
+
+// Highest first; the ace gets the accent color
+const multiKillTiers = [
+  { n: 5, color: 'text-[#FF5533] font-semibold' },
+  { n: 4, color: 'text-amber-300' },
+  { n: 3, color: 'text-zinc-200' },
+  { n: 2, color: 'text-zinc-400' }
+]
+
+const multiKills = (player) =>
+  multiKillTiers
+    .map((tier) => ({ ...tier, count: player[`${tier.n}k`] ?? 0 }))
+    .filter((tier) => tier.count > 0)
 
 const cellValue = (player, col) => {
   const value = player[col.key] ?? 0
@@ -168,7 +221,7 @@ const totalRounds = computed(() => matchData.value?.rounds?.length ?? 0)
 // Only set for players who missed rounds (left early, joined late), so a low ADR is explained
 const partialRounds = (player) => {
   const played = player.rounds_played ?? 0
-  return played < totalRounds.value ? `${played}/${totalRounds.value} rds` : ''
+  return played < totalRounds.value ? `${played}/${totalRounds.value} rounds played` : ''
 }
 
 const openingDuels = (player) => (player.opening_kills ?? 0) + (player.opening_deaths ?? 0)
@@ -201,7 +254,9 @@ const sides = {
 
 const sortPlayers = (players) => {
   const key = sortKey.value
-  return [...players].sort((a, b) => (b[key] ?? 0) - (a[key] ?? 0))
+  const col = columns.value.find((c) => c.key === key)
+  const value = col?.sortValue ?? ((p) => p[key] ?? 0)
+  return [...players].sort((a, b) => value(b) - value(a))
 }
 
 const teamName = (side) => matchData.value?.[side.toLowerCase()]?.name || sides[side].fallbackName
@@ -325,15 +380,34 @@ const winnerSide = computed(() => {
           </div>
         </div>
 
-        <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
-          <p class="text-zinc-500">Click a column to sort both teams.</p>
-          <span
-            v-if="fromCache"
-            class="rounded-full bg-zinc-800 px-2.5 py-0.5 font-medium text-zinc-300 ring-1 ring-inset ring-zinc-700"
-            title="This demo was already parsed, the stats were loaded instantly"
-          >
-            Loaded from cache
-          </span>
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <!-- Tabs -->
+          <div class="inline-flex rounded-lg border border-zinc-800 bg-zinc-900 p-1" role="tablist">
+            <button
+              v-for="tab in tabs"
+              :key="tab.id"
+              role="tab"
+              :aria-selected="activeTab === tab.id"
+              class="cursor-pointer rounded-md px-4 py-1.5 text-sm font-medium transition-colors"
+              :class="
+                activeTab === tab.id ? 'bg-zinc-800 text-[#FF5533]' : 'text-zinc-400 hover:text-zinc-100'
+              "
+              @click="activeTab = tab.id"
+            >
+              {{ tab.label }}
+            </button>
+          </div>
+
+          <div class="flex items-center gap-3 text-xs">
+            <p class="text-zinc-500">Click a column to sort both teams.</p>
+            <span
+              v-if="fromCache"
+              class="rounded-full bg-zinc-800 px-2.5 py-0.5 font-medium text-zinc-300 ring-1 ring-inset ring-zinc-700"
+              title="This demo was already parsed, the stats were loaded instantly"
+            >
+              Loaded from cache
+            </span>
+          </div>
         </div>
 
         <!-- One scoreboard per team -->
@@ -363,7 +437,7 @@ const winnerSide = computed(() => {
           </div>
 
           <div class="overflow-x-auto">
-            <table class="w-full min-w-[960px] table-fixed text-left text-sm">
+            <table class="w-full table-fixed text-left text-sm" :class="tableMinWidth">
               <thead>
                 <tr class="bg-zinc-950/50 text-xs text-zinc-400">
                   <th class="w-52 px-6 py-3 font-medium">Player</th>
@@ -373,10 +447,11 @@ const winnerSide = computed(() => {
                     class="cursor-pointer px-4 py-3 text-center font-medium whitespace-nowrap select-none hover:text-zinc-100"
                     :class="[
                       sortKey === col.key ? 'text-[#FF5533]' : '',
-                      col.divider ? 'border-l border-zinc-800' : ''
+                      col.divider ? 'border-l border-zinc-800' : '',
+                      col.width || ''
                     ]"
                     :title="col.title"
-                    @click="sortKey = col.key"
+                    @click="setSort(col.key)"
                   >
                     {{ col.label }}<span v-if="sortKey === col.key"> ↓</span>
                   </th>
@@ -393,15 +468,16 @@ const winnerSide = computed(() => {
                   :key="player.steam_id"
                   class="transition-colors hover:bg-zinc-800/60"
                 >
-                  <td class="truncate px-6 py-3 font-medium text-white" :title="player.name">
-                    {{ player.name }}
-                    <span
+                  <!-- Name and the "rounds played" note on separate lines, each cut with … inside the column -->
+                  <td class="px-6 py-3">
+                    <div class="truncate font-medium text-white" :title="player.name">{{ player.name }}</div>
+                    <div
                       v-if="partialRounds(player)"
-                      class="ml-1 text-xs font-normal text-zinc-500"
-                      title="Rounds played out of the match total (left early or joined late)"
+                      class="truncate text-xs text-zinc-500"
+                      title="Left early or joined late"
                     >
                       {{ partialRounds(player) }}
-                    </span>
+                    </div>
                   </td>
                   <td
                     v-for="col in columns"
@@ -418,6 +494,17 @@ const winnerSide = computed(() => {
                     <template v-else-if="col.type === 'entryRate'">
                       <span v-if="openingDuels(player) === 0" class="text-zinc-600" title="No opening duels">—</span>
                       <span v-else :class="entryRateClass(player)">{{ player.opening_success }}%</span>
+                    </template>
+                    <span v-else-if="col.type === 'diff'" :class="diffClass(kdDiff(player))">
+                      {{ kdDiff(player) > 0 ? '+' : '' }}{{ kdDiff(player) }}
+                    </span>
+                    <template v-else-if="col.type === 'multiKills'">
+                      <span v-if="multiKills(player).length === 0" class="text-zinc-600">—</span>
+                      <span v-else class="inline-flex gap-2">
+                        <span v-for="tier in multiKills(player)" :key="tier.n" :class="tier.color">
+                          {{ tier.count }}×{{ tier.n }}K
+                        </span>
+                      </span>
                     </template>
                     <template v-else>{{ cellValue(player, col) }}{{ col.suffix || '' }}</template>
                   </td>

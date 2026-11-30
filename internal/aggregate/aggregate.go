@@ -52,6 +52,12 @@ func Players(matches []*models.MatchStats) []*models.PlayerTotals {
 
 			t.OpeningKills += p.OpeningKills
 			t.OpeningDeaths += p.OpeningDeaths
+
+			t.Rounds1K += p.Rounds1K
+			t.Rounds2K += p.Rounds2K
+			t.Rounds3K += p.Rounds3K
+			t.Rounds4K += p.Rounds4K
+			t.Rounds5K += p.Rounds5K
 		}
 	}
 

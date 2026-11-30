@@ -71,7 +71,35 @@ func TestParseDemoInvariants(t *testing.T) {
 			}
 
 			checkRoundEvents(t, m.Rounds)
+			checkMultiKills(t, m)
 		})
+	}
+}
+
+// checkMultiKills checks that the 1K..5K counters agree with the kill log:
+// every enemy kill lands in exactly one bucket, and nobody has more
+// multi-kill rounds than rounds played.
+func checkMultiKills(t *testing.T, m *models.MatchStats) {
+	t.Helper()
+
+	// Enemy kills from the log, capped at 5 per round like the 5K bucket
+	logged := make(map[uint64]int)
+	for _, r := range m.Rounds {
+		for id, n := range enemyKillsPerPlayer(r) {
+			logged[id] += min(n, 5)
+		}
+	}
+
+	for id, p := range m.Players {
+		rounds := p.Rounds1K + p.Rounds2K + p.Rounds3K + p.Rounds4K + p.Rounds5K
+		if rounds > p.RoundsPlayed {
+			t.Errorf("player %d (%s): %d rounds with kills, but only %d rounds played", id, p.Name, rounds, p.RoundsPlayed)
+		}
+
+		weighted := p.Rounds1K + 2*p.Rounds2K + 3*p.Rounds3K + 4*p.Rounds4K + 5*p.Rounds5K
+		if weighted != logged[id] {
+			t.Errorf("player %d (%s): 1k..5k add up to %d kills, log has %d enemy kills", id, p.Name, weighted, logged[id])
+		}
 	}
 }
 

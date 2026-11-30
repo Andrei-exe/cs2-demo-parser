@@ -21,5 +21,12 @@ type PlayerStats struct {
 	OpeningDeaths  int `json:"opening_deaths"`
 	OpeningSuccess int `json:"opening_success"`
 
+	// Rounds with N kills
+	Rounds1K int `json:"1k"`
+	Rounds2K int `json:"2k"`
+	Rounds3K int `json:"3k"`
+	Rounds4K int `json:"4k"`
+	Rounds5K int `json:"5k"`
+
 	ChatMessages []string `json:"chat_messages"`
 }

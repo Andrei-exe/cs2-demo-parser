@@ -90,6 +90,26 @@ func TestPlayersNoDeathsNoRounds(t *testing.T) {
 	}
 }
 
+func TestPlayersSumsMultiKills(t *testing.T) {
+	m1 := &models.MatchStats{Players: map[uint64]*models.PlayerStats{
+		1: {Rounds1K: 5, Rounds2K: 3, Rounds3K: 1, Rounds5K: 1},
+	}}
+	m2 := &models.MatchStats{Players: map[uint64]*models.PlayerStats{
+		1: {Rounds1K: 4, Rounds2K: 2, Rounds4K: 1},
+	}}
+
+	got := Players([]*models.MatchStats{m1, m2})
+	if len(got) != 1 {
+		t.Fatalf("got %d players, want 1", len(got))
+	}
+
+	p := got[0]
+	gotK := [5]int{p.Rounds1K, p.Rounds2K, p.Rounds3K, p.Rounds4K, p.Rounds5K}
+	if want := [5]int{9, 5, 1, 1, 1}; gotK != want {
+		t.Errorf("1k..5k = %v, want %v", gotK, want)
+	}
+}
+
 func TestPlayersEmpty(t *testing.T) {
 	if got := Players(nil); len(got) != 0 {
 		t.Errorf("got %d players from no matches", len(got))
