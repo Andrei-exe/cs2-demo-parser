@@ -123,6 +123,21 @@ func TestPlayersSumsTrades(t *testing.T) {
 	}
 }
 
+func TestPlayersKASTFromTotals(t *testing.T) {
+	// 18/20 = 90% and 6/30 = 20%: the average of the two would be 55%,
+	// the real share over all 50 rounds is 24/50 = 48%
+	m1 := &models.MatchStats{Players: map[uint64]*models.PlayerStats{1: {RoundsPlayed: 20, KASTRounds: 18, KAST: 90}}}
+	m2 := &models.MatchStats{Players: map[uint64]*models.PlayerStats{1: {RoundsPlayed: 30, KASTRounds: 6, KAST: 20}}}
+
+	got := Players([]*models.MatchStats{m1, m2})
+	if len(got) != 1 {
+		t.Fatalf("got %d players, want 1", len(got))
+	}
+	if p := got[0]; p.KASTRounds != 24 || p.KAST != 48 {
+		t.Errorf("KAST rounds/%% = %d/%d, want 24/48", p.KASTRounds, p.KAST)
+	}
+}
+
 func TestPlayersEmpty(t *testing.T) {
 	if got := Players(nil); len(got) != 0 {
 		t.Errorf("got %d players from no matches", len(got))

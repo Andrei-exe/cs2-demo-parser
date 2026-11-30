@@ -61,6 +61,8 @@ func Players(matches []*models.MatchStats) []*models.PlayerTotals {
 
 			t.TradeKills += p.TradeKills
 			t.TradedDeaths += p.TradedDeaths
+
+			t.KASTRounds += p.KASTRounds
 		}
 	}
 
@@ -74,6 +76,7 @@ func Players(matches []*models.MatchStats) []*models.PlayerTotals {
 		t.ADR = ratio(t.TotalDamage, t.Rounds, 1)
 		t.HeadshotPercentage = percentage(t.Kills, t.Headshots)
 		t.OpeningSuccess = percentage(t.OpeningKills+t.OpeningDeaths, t.OpeningKills)
+		t.KAST = percentage(t.Rounds, t.KASTRounds)
 		totals = append(totals, t)
 	}
 

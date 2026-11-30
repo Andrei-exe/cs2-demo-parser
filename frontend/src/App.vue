@@ -141,7 +141,7 @@ onBeforeUnmount(closeStream)
 
 const kdDiff = (player) => (player.kills ?? 0) - (player.deaths ?? 0)
 
-// Overview: what you read first (KAST and rating go here once the backend has them)
+// Overview: what you read first (rating goes here once the backend has it)
 const overviewColumns = [
   { key: 'kills', label: 'K', color: 'text-emerald-400' },
   { key: 'deaths', label: 'D', color: 'text-rose-400' },
@@ -153,6 +153,13 @@ const overviewColumns = [
     title: 'Average damage per round of the match (like the in-game scoreboard)',
     color: 'text-white font-semibold',
     decimals: 1
+  },
+  {
+    key: 'kast',
+    label: 'KAST',
+    title: 'Share of rounds played with a Kill, Assist, Survival or Traded death',
+    color: 'text-zinc-200',
+    suffix: '%'
   }
 ]
 

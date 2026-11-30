@@ -41,3 +41,33 @@ func findTrades(kills []models.Kill) (tradeKills, tradedDeaths []int) {
 	}
 	return tradeKills, tradedDeaths
 }
+
+// Returns the players who got a Kill, Assist, Survived or were Traded in the round
+func kastPlayers(r *models.Round) map[uint64]bool {
+	kast := make(map[uint64]bool)
+
+	// KA
+	for _, k := range r.Kills {
+		if isEnemyKill(k) {
+			kast[k.Killer] = true
+			if k.Assister != 0 {
+				kast[k.Assister] = true
+			}
+		}
+	}
+
+	// S
+	for _, p := range r.Players {
+		if p.Survived {
+			kast[p.SteamID] = true
+		}
+	}
+
+	//T
+	_, tradedDeaths := findTrades(r.Kills)
+	for _, i := range tradedDeaths {
+		kast[r.Kills[i].Victim] = true
+	}
+
+	return kast
+}

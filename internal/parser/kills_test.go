@@ -163,3 +163,53 @@ func TestFindTrades(t *testing.T) {
 		})
 	}
 }
+
+func TestKastPlayers(t *testing.T) {
+	// CT: 1..5   T: 10..14
+	r := &models.Round{
+		Players: []models.RoundPlayer{
+			{SteamID: 1, Team: "CT"},                 // K: kills 10, then dies untraded
+			{SteamID: 2, Team: "CT"},                 // A: assists the kill on 10
+			{SteamID: 3, Team: "CT", Survived: true}, // S
+			{SteamID: 4, Team: "CT"},                 // T: dies, 5 avenges within 5s
+			{SteamID: 5, Team: "CT"},                 // K (the trade) + dies late, untraded
+			{SteamID: 10, Team: "T"},                 // nothing: dies first
+			{SteamID: 11, Team: "T"},                 // only an assist on a teamkill: doesn't count
+			{SteamID: 12, Team: "T"},                 // K
+			{SteamID: 13, Team: "T"},                 // killed by his teammate, nothing else
+			{SteamID: 14, Team: "T", Survived: true}, // S
+		},
+		Kills: []models.Kill{
+			{Time: 10, Killer: 1, KillerTeam: "CT", Victim: 10, VictimTeam: "T", Assister: 2},
+			{Time: 20, Killer: 12, KillerTeam: "T", Victim: 4, VictimTeam: "CT"},
+			{Time: 22, Killer: 5, KillerTeam: "CT", Victim: 12, VictimTeam: "T"},               // trades 4
+			{Time: 30, Killer: 14, KillerTeam: "T", Victim: 13, VictimTeam: "T", Assister: 11}, // teamkill
+			{Time: 40, Killer: 14, KillerTeam: "T", Victim: 1, VictimTeam: "CT"},
+			{Time: 50, Killer: 14, KillerTeam: "T", Victim: 5, VictimTeam: "CT"},
+		},
+	}
+
+	got := kastPlayers(r)
+
+	// Only the true entries matter: the analyzer reads the map with kast[id]
+	want := []uint64{1, 2, 3, 4, 5, 12, 14}
+	for _, id := range want {
+		if !got[id] {
+			t.Errorf("player %d: no KAST, want KAST", id)
+		}
+	}
+	for _, id := range []uint64{10, 11, 13} {
+		if got[id] {
+			t.Errorf("player %d: KAST, want none", id)
+		}
+	}
+	if got[0] {
+		t.Error("SteamID 0 (no assister) ended up in the KAST set")
+	}
+}
+
+func TestKastPlayersEmptyRound(t *testing.T) {
+	if got := kastPlayers(&models.Round{}); len(got) != 0 {
+		t.Errorf("empty round = %v, want no players", got)
+	}
+}

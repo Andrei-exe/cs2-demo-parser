@@ -73,6 +73,7 @@ func TestParseDemoInvariants(t *testing.T) {
 			checkRoundEvents(t, m.Rounds)
 			checkMultiKills(t, m)
 			checkTrades(t, m)
+			checkKAST(t, m)
 		})
 	}
 }
@@ -139,6 +140,35 @@ func checkTrades(t *testing.T, m *models.MatchStats) {
 	// Any real match has trades; zero means the analyzer isn't running
 	if tradeKills == 0 {
 		t.Error("no trade kills in the whole match")
+	}
+}
+
+// checkKAST checks KAST against what it is made of: never more KAST rounds than
+// rounds played, and every round with a kill or a survival is a KAST round.
+func checkKAST(t *testing.T, m *models.MatchStats) {
+	t.Helper()
+
+	// Lower bound: rounds where the player had a K or an S (A and T only add more)
+	atLeast := make(map[uint64]int)
+	for _, r := range m.Rounds {
+		killed := enemyKillsPerPlayer(r)
+		for _, p := range r.Players {
+			if p.Survived || killed[p.SteamID] > 0 {
+				atLeast[p.SteamID]++
+			}
+		}
+	}
+
+	for id, p := range m.Players {
+		if p.KASTRounds > p.RoundsPlayed {
+			t.Errorf("player %d (%s): %d KAST rounds, only %d rounds played", id, p.Name, p.KASTRounds, p.RoundsPlayed)
+		}
+		if p.KASTRounds < atLeast[id] {
+			t.Errorf("player %d (%s): %d KAST rounds, but %d rounds with a kill or a survival", id, p.Name, p.KASTRounds, atLeast[id])
+		}
+		if want := percentage(p.RoundsPlayed, p.KASTRounds); p.KAST != want {
+			t.Errorf("player %d (%s): KAST = %d%%, want %d%%", id, p.Name, p.KAST, want)
+		}
 	}
 }
 

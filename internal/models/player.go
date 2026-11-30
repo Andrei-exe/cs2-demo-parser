@@ -31,5 +31,8 @@ type PlayerStats struct {
 	TradeKills   int `json:"trade_kills"`
 	TradedDeaths int `json:"traded_deaths"`
 
+	KAST       int `json:"kast"`
+	KASTRounds int `json:"kast_rounds"`
+
 	ChatMessages []string `json:"chat_messages"`
 }
