@@ -7,13 +7,14 @@ import (
 	"slices"
 
 	"cs2-parser/internal/models"
+	"cs2-parser/internal/rating"
 )
 
 // Players sums every player's stats across matches, keyed by SteamID so a
 // player who changed nickname is still counted once. The name kept is the
 // one from the last match in the slice. Nil matches are ignored.
 //
-// The result is sorted by ADR, best first.
+// The result is sorted by rating, best first.
 func Players(matches []*models.MatchStats) []*models.PlayerTotals {
 	byID := make(map[uint64]*models.PlayerTotals)
 
@@ -82,12 +83,20 @@ func Players(matches []*models.MatchStats) []*models.PlayerTotals {
 		t.HeadshotPercentage = percentage(t.Kills, t.Headshots)
 		t.OpeningSuccess = percentage(t.OpeningKills+t.OpeningDeaths, t.OpeningKills)
 		t.KAST = percentage(t.Rounds, t.KASTRounds)
+		t.Rating = rating.Compute(rating.Input{
+			Kills:      t.Kills,
+			Deaths:     t.Deaths,
+			Assists:    t.Assists,
+			KASTRounds: t.KASTRounds,
+			Damage:     t.TotalDamage,
+			Rounds:     t.Rounds,
+		})
 		totals = append(totals, t)
 	}
 
 	// Map iteration order is random: sort so the output is stable
 	slices.SortFunc(totals, func(a, b *models.PlayerTotals) int {
-		if c := cmp.Compare(b.ADR, a.ADR); c != 0 {
+		if c := cmp.Compare(b.Rating, a.Rating); c != 0 {
 			return c
 		}
 		return cmp.Compare(a.SteamID, b.SteamID)

@@ -58,6 +58,7 @@ func ParseDemo(ctx context.Context, demoFilePath string, onProgress func(float64
 		newTradeAnalyzer(),
 		newKastAnalyzer(),
 		newClutchAnalyzer(),
+		newRatingAnalyzer(), // always must run after score and KAST
 
 		// Utility-related analyzers
 		newUtilityAnalyzer(m),

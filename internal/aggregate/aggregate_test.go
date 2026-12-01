@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"cs2-parser/internal/models"
+	"cs2-parser/internal/rating"
 )
 
 func rounds(n int) []*models.Round {
@@ -12,6 +13,18 @@ func rounds(n int) []*models.Round {
 		r[i] = &models.Round{Number: i + 1}
 	}
 	return r
+}
+
+// find returns the totals for one SteamID, so tests don't depend on the sort order.
+func find(t *testing.T, totals []*models.PlayerTotals, id uint64) *models.PlayerTotals {
+	t.Helper()
+	for _, p := range totals {
+		if p.SteamID == id {
+			return p
+		}
+	}
+	t.Fatalf("player %d not in the totals", id)
+	return nil
 }
 
 func TestPlayersSumsAcrossMatches(t *testing.T) {
@@ -36,10 +49,7 @@ func TestPlayersSumsAcrossMatches(t *testing.T) {
 		t.Fatalf("got %d players, want 2", len(got))
 	}
 
-	a := got[0]
-	if a.SteamID != alice {
-		t.Fatalf("first player = %d, want alice (higher ADR)", a.SteamID)
-	}
+	a := find(t, got, alice)
 	if a.Name != "alice" {
 		t.Errorf("name = %q, want the one from the last match", a.Name)
 	}
@@ -64,7 +74,7 @@ func TestPlayersSumsAcrossMatches(t *testing.T) {
 		t.Errorf("opening success = %d, want 50", a.OpeningSuccess)
 	}
 
-	b := got[1]
+	b := find(t, got, bob)
 	if b.Matches != 1 || b.Rounds != 20 || b.ADR != 50 {
 		t.Errorf("bob = %+v, want 1 match, 20 rounds, ADR 50", b)
 	}
@@ -160,6 +170,37 @@ func TestPlayersSumsClutches(t *testing.T) {
 	}
 }
 
+func TestPlayersRatingFromTotalsAndSort(t *testing.T) {
+	const star, bottom, mid = 1, 2, 3
+
+	// Two matches for the star: the rating comes from the summed counters,
+	// i.e. it equals the rating of one long 40-round match
+	m1 := &models.MatchStats{Players: map[uint64]*models.PlayerStats{
+		star:   {Kills: 20, Deaths: 10, Assists: 2, KASTRounds: 16, TotalDamage: 2000, RoundsPlayed: 20},
+		bottom: {Kills: 5, Deaths: 18, Assists: 1, KASTRounds: 9, TotalDamage: 700, RoundsPlayed: 20},
+	}}
+	m2 := &models.MatchStats{Players: map[uint64]*models.PlayerStats{
+		star: {Kills: 10, Deaths: 12, Assists: 4, KASTRounds: 14, TotalDamage: 1600, RoundsPlayed: 20},
+		mid:  {Kills: 14, Deaths: 14, Assists: 3, KASTRounds: 14, TotalDamage: 1500, RoundsPlayed: 20},
+	}}
+
+	got := Players([]*models.MatchStats{m1, m2})
+
+	want := rating.Compute(rating.Input{Kills: 30, Deaths: 22, Assists: 6, KASTRounds: 30, Damage: 3600, Rounds: 40})
+	if s := find(t, got, star); s.Rating != want {
+		t.Errorf("star rating = %v, want %v (computed from totals)", s.Rating, want)
+	}
+
+	// Best rating first
+	if len(got) != 3 {
+		t.Fatalf("got %d players, want 3", len(got))
+	}
+	order := [3]uint64{got[0].SteamID, got[1].SteamID, got[2].SteamID}
+	if want := [3]uint64{star, mid, bottom}; order != want {
+		t.Errorf("order = %v, want %v (best rating first)", order, want)
+	}
+}
+
 func TestPlayersEmpty(t *testing.T) {
 	if got := Players(nil); len(got) != 0 {
 		t.Errorf("got %d players from no matches", len(got))
@@ -183,11 +224,7 @@ func TestPlayersADRUsesRoundsPlayed(t *testing.T) {
 		t.Fatalf("got %d players, want 2", len(got))
 	}
 
-	// Sorted by ADR: the sub (100) is ahead of the starter (80)
-	s := got[0]
-	if s.SteamID != sub {
-		t.Fatalf("first player = %d, want the sub (higher ADR)", s.SteamID)
-	}
+	s := find(t, got, sub)
 	if s.Rounds != 10 {
 		t.Errorf("sub rounds = %d, want 10 (rounds played, not match rounds)", s.Rounds)
 	}
@@ -196,7 +233,7 @@ func TestPlayersADRUsesRoundsPlayed(t *testing.T) {
 		t.Errorf("sub ADR = %v, want 100", s.ADR)
 	}
 
-	if st := got[1]; st.Rounds != 30 || st.ADR != 80 {
+	if st := find(t, got, starter); st.Rounds != 30 || st.ADR != 80 {
 		t.Errorf("starter rounds/ADR = %d/%v, want 30/80", st.Rounds, st.ADR)
 	}
 }

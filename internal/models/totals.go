@@ -15,6 +15,7 @@ type PlayerTotals struct {
 	KD                 float64 `json:"kd"`
 	TotalDamage        int     `json:"total_damage"`
 	ADR                float64 `json:"adr"`
+	Rating             float64 `json:"rating"`
 	Headshots          int     `json:"headshots"`
 	HeadshotPercentage int     `json:"headshot_percentage"`
 

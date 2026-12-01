@@ -38,8 +38,29 @@ flowchart LR
     ```
 
     Analyzers can also implement optional hooks (`OnRoundStart`, `OnRoundEnd`, `OnMatchStart`). Adding a new statistic means adding a new analyzer, and nothing else in the parser changes.
-  - Stats per player: kills, deaths, assists, total damage, headshots and HS%, utility damage, enemies flashed, opening kills and deaths with the opening success rate, and every `[ALL]` and `[TEAM]` chat message.
-  - The scoreboard is split into CT and T, with the team names and the final score. Each round is recorded with its winner and its opening duel.
+  - Every round is recorded with its winner, its opening duel, who played it (with their side and whether they survived) and a raw kill log: time since the end of freeze time, killer and victim with their sides, assister, flash assist, headshot and weapon. Teamkills, suicides and world deaths are kept in the log; each statistic decides what counts.
+  - Most advanced stats don't listen to demo events at all. They are computed at the end from the recorded rounds, by small pure functions that are tested without a demo.
+  - Basic stats per player: kills, deaths, assists, total damage, headshots and HS%, utility damage, enemies flashed, rounds played, and every `[ALL]` and `[TEAM]` chat message.
+  - Advanced stats per player:
+
+    | Stat | What it counts |
+    | --- | --- |
+    | ADR | Damage per round of the match, like the in-game scoreboard (a player who left early is penalized) |
+    | Opening duels | First kill and first death of each round, and the share of opening duels won |
+    | Multi-kills | Rounds with exactly 1, 2, 3, 4 or 5 enemy kills (more than 5, in casual, counts as 5) |
+    | Trades | Trade kills (killing the enemy who killed a teammate within 5 seconds) and traded deaths |
+    | KAST | Share of rounds played with a Kill, an Assist, a Survival or a Traded death |
+    | Clutches | 1v1 to 1v5 situations played and won: the last player alive on a team, won if the team wins the round |
+    | Rating | HLTV 2.0-style rating (see below) |
+
+  - The rating uses the community's approximation of HLTV Rating 2.0, which HLTV never published. 1.00 is an average player. It is computed per round played from KAST, kills, deaths, assists and damage per round:
+
+    ```text
+    Rating ≈ 0.0073·KAST + 0.3591·KPR − 0.5329·DPR + 0.2372·Impact + 0.0032·ADR + 0.1587
+    Impact ≈ 2.13·KPR + 0.42·APR − 0.41
+    ```
+
+  - The scoreboard is split into CT and T, with the team names and the final score.
   - Warmup, knife rounds and anything before the match restart are left out: when the match goes live, the stats collected so far are reset.
   - `parser.Version` describes the shape of the results. Bumping it makes every cached result out of date.
 - **api:**
@@ -53,13 +74,16 @@ flowchart LR
   - On `Ctrl+C` or `SIGTERM` it stops accepting uploads, waits for the running parses to finish (30 seconds by default) and aborts the ones that take longer.
 - **cli:**
   - One demo prints its full stats as JSON.
-  - A folder, or several demos, are parsed in parallel with `errgroup` and `SetLimit`, then printed as per-player totals across all matches: maps, rounds, K/D/A, K/D, ADR, HS%, opening duels, utility damage and enemies flashed.
-  - Players are grouped by SteamID, so a name change doesn't split a player in two. Ratios like K/D, ADR and HS% are recalculated from the totals, not averaged per match.
+  - A folder, or several demos, are parsed in parallel with `errgroup` and `SetLimit`, then printed as per-player totals across all matches, best rating first. The table shows maps, rounds, K/D/A, K/D, ADR, HS%, opening duels, utility damage and enemies flashed; `-json` adds everything else (KAST, rating, multi-kills, trades, clutches).
+  - Players are grouped by SteamID, so a name change doesn't split a player in two. Ratios like K/D, ADR, HS%, KAST and the rating are recalculated from the totals, not averaged per match. Across matches, ADR and the rating use the rounds each player actually played, so leaving one match early doesn't drag a profile down.
   - A corrupt demo doesn't stop the batch: each demo is parsed with its own `recover`, the failure is printed, and the totals still cover the rest.
   - It can write CPU and allocation profiles for `pprof`.
 - **frontend:**
   - Upload a `.dem` file and watch a progress bar for the upload, the queue and the parse.
-  - When the parse is done, it shows the scoreboard split by team.
+  - When the parse is done, it shows the scoreboard split by team, in two tabs that both teams share:
+    - **Overview:** K, D, A, +/–, ADR, KAST and the rating (green above 1.10, red below 0.90).
+    - **Advanced:** HS%, opening duels, multi-kills, trades, clutches, damage, utility damage and enemies flashed.
+  - Every column can be sorted, and each tab remembers its own sort. Players who missed rounds get a "6/20 rounds played" note under their name.
 
 ## Quick start
 
@@ -194,12 +218,13 @@ Flags must come before the paths.
 | Parse one demo | `go run ./cmd/cli ./demos/match.dem` |
 | Parse a folder | `go run ./cmd/cli -workers 4 ./demos` |
 | Run the tests | `go test ./...` |
+| Parser checks on your own demos | `CS2_BENCH_DEMOS=../../demos go test ./internal/parser -run Invariants -v` |
 | Vet | `go vet ./...` |
 | Benchmark on your own demos | `CS2_BENCH_DEMOS=../../demos go test ./internal/batch -run '^$' -bench . -benchtime 1x` |
 | CPU profile of a batch | `go run ./cmd/cli -cpuprofile cpu.prof ./demos` |
 | Open a profile | `go tool pprof -http=: cpu.prof` |
 
-To force every demo to be parsed again (after changing an analyzer), bump `Version` in `internal/parser/version.go`. The old results stay on disk under their own version folder and can be deleted by hand.
+To force every demo to be parsed again (after changing an analyzer), bump `Version` in `internal/parser/version.go`. It follows `1.X.Y`: `X` goes up with each finished roadmap chapter, `Y` with each change inside one. The old results stay on disk under their own version folder and can be deleted by hand.
 
 ## Performance
 
@@ -216,7 +241,9 @@ Past 4 workers the gain is small. The profile shows why: almost all the CPU time
 
 ## Development
 
-Run the tests with `go test ./...`. `internal/storage`, `internal/jobs`, `internal/batch` and `internal/aggregate` have tests; `internal/parser` doesn't have any yet.
+Run the tests with `go test ./...`. Every package under `internal/` has tests. In `internal/parser`, the logic of each advanced stat (trades, KAST, clutches, multi-kills) is tested on hand-made rounds, so no demo is needed.
+
+There is also a check on real demos, skipped unless `CS2_BENCH_DEMOS` points at a folder of `.dem` files. It parses each demo and verifies properties that must hold for any match: the score adds up to the number of rounds, nobody dies twice in a round, kills are in time order, nobody has more KAST rounds than rounds played, the multi-kill buckets add up to the kill log, the rating matches its formula, and so on. It also catches an analyzer that was written but never added to `ParseDemo`.
 
 CI runs on every push and pull request to `main`:
 
@@ -241,6 +268,7 @@ internal/storage/     content-addressed demo storage and result cache
 internal/jobs/        job store, worker pool, janitor
 internal/batch/       parses several demos in parallel
 internal/aggregate/   per-player totals across matches
+internal/rating/      HLTV 2.0-style rating formula
 frontend/             Vue + Tailwind web interface
 frontend/Dockerfile   Vite build, served by nginx
 frontend/nginx.conf   static files + /api proxy (uploads, SSE)
@@ -251,7 +279,4 @@ docker-compose.yml    api + web services and the storage volume
 ## Roadmap
 
 - Database for matches and player profiles across demos.
-- Advanced stats: KAST, multi-kills, clutches, trade kills and an HLTV-style rating.
-- Per-round stats.
-- ADR per player based on the rounds they actually played, not the match's total.
-- Unit tests for `internal/parser`.
+- Per-round view in the web interface (the rounds and their kill logs are already in the results).

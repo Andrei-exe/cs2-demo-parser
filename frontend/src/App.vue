@@ -16,7 +16,7 @@ const tabs = [
   { id: 'advanced', label: 'Advanced', minWidth: 'min-w-[1200px]' }
 ]
 const activeTab = ref('overview')
-const sortKeys = ref({ overview: 'adr', advanced: 'multi_kills' })
+const sortKeys = ref({ overview: 'rating', advanced: 'multi_kills' })
 const sortKey = computed(() => sortKeys.value[activeTab.value])
 const setSort = (key) => {
   sortKeys.value[activeTab.value] = key
@@ -151,7 +151,7 @@ const overviewColumns = [
     key: 'adr',
     label: 'ADR',
     title: 'Average damage per round of the match (like the in-game scoreboard)',
-    color: 'text-white font-semibold',
+    color: 'text-zinc-200',
     decimals: 1
   },
   {
@@ -160,8 +160,23 @@ const overviewColumns = [
     title: 'Share of rounds played with a Kill, Assist, Survival or Traded death',
     color: 'text-zinc-200',
     suffix: '%'
+  },
+  // Last, like on HLTV: the one number that sums up the match
+  {
+    key: 'rating',
+    label: 'Rating',
+    title: 'HLTV 2.0-style rating (community approximation): 1.00 is an average player',
+    type: 'rating',
+    divider: true
   }
 ]
+
+// Green above average, red below, white around 1.00
+const ratingClass = (value) => {
+  if (value >= 1.1) return 'text-emerald-400'
+  if (value < 0.9) return 'text-rose-400'
+  return 'text-white'
+}
 
 // Advanced: how the frags and the damage happened (trades and clutches go here)
 const advancedColumns = [
@@ -533,6 +548,13 @@ const winnerSide = computed(() => {
                     </template>
                     <span v-else-if="col.type === 'diff'" :class="diffClass(kdDiff(player))">
                       {{ kdDiff(player) > 0 ? '+' : '' }}{{ kdDiff(player) }}
+                    </span>
+                    <span
+                      v-else-if="col.type === 'rating'"
+                      class="font-semibold"
+                      :class="ratingClass(player.rating ?? 0)"
+                    >
+                      {{ (player.rating ?? 0).toFixed(2) }}
                     </span>
                     <template v-else-if="col.type === 'clutches'">
                       <span v-if="clutchSummary(player).played === 0" class="text-zinc-600">—</span>

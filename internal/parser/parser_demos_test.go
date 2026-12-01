@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"cs2-parser/internal/models"
+	"cs2-parser/internal/rating"
 )
 
 // TestParseDemoInvariants parses real demos and checks properties that must
@@ -75,6 +76,7 @@ func TestParseDemoInvariants(t *testing.T) {
 			checkTrades(t, m)
 			checkKAST(t, m)
 			checkClutches(t, m)
+			checkRating(t, m)
 		})
 	}
 }
@@ -208,6 +210,26 @@ func checkClutches(t *testing.T, m *models.MatchStats) {
 	// Any real match has clutches; zero means the analyzer isn't running
 	if counted == 0 {
 		t.Error("no clutches in the whole match")
+	}
+}
+
+// checkRating checks that each rating matches rating.Compute on the player's
+// final stats. A mismatch means the rating analyzer ran before score or KAST
+// finished (wrong order in ParseDemo).
+func checkRating(t *testing.T, m *models.MatchStats) {
+	t.Helper()
+
+	for id, p := range m.Players {
+		want := rating.Compute(rating.Input{
+			Kills: p.Kills, Deaths: p.Deaths, Assists: p.Assists,
+			KASTRounds: p.KASTRounds, Damage: p.TotalDamage, Rounds: p.RoundsPlayed,
+		})
+		if p.Rating != want {
+			t.Errorf("player %d (%s): rating %v, want %v from his final stats", id, p.Name, p.Rating, want)
+		}
+		if p.RoundsPlayed > 0 && p.Rating <= 0 {
+			t.Errorf("player %d (%s): rating %v for %d rounds played", id, p.Name, p.Rating, p.RoundsPlayed)
+		}
 	}
 }
 
