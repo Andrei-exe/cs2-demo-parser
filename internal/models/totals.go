@@ -37,4 +37,8 @@ type PlayerTotals struct {
 
 	KAST       int `json:"kast"`
 	KASTRounds int `json:"kast_rounds"`
+
+	// Value on index i represents 1v(i+1) situation
+	Clutches    [5]int `json:"clutches"`
+	ClutchesWon [5]int `json:"clutches_won"`
 }

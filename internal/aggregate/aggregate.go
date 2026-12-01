@@ -63,6 +63,11 @@ func Players(matches []*models.MatchStats) []*models.PlayerTotals {
 			t.TradedDeaths += p.TradedDeaths
 
 			t.KASTRounds += p.KASTRounds
+
+			for i := range t.Clutches {
+				t.Clutches[i] += p.Clutches[i]
+				t.ClutchesWon[i] += p.ClutchesWon[i]
+			}
 		}
 	}
 

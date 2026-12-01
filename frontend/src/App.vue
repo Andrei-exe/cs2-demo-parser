@@ -13,7 +13,7 @@ const errorMsg = ref('')
 // Each tab remembers its own sort column.
 const tabs = [
   { id: 'overview', label: 'Overview', minWidth: 'min-w-[640px]' },
-  { id: 'advanced', label: 'Advanced', minWidth: 'min-w-[1100px]' }
+  { id: 'advanced', label: 'Advanced', minWidth: 'min-w-[1200px]' }
 ]
 const activeTab = ref('overview')
 const sortKeys = ref({ overview: 'adr', advanced: 'multi_kills' })
@@ -204,6 +204,15 @@ const advancedColumns = [
     title: 'Traded deaths: died and a teammate killed the killer within 5s',
     color: 'text-zinc-300'
   },
+  // Clutches: won/played over all 1vX. Sorted by wins, then by attempts.
+  {
+    key: 'clutches',
+    label: 'Clutches',
+    title: 'Clutches won / played (last alive on the team)',
+    type: 'clutches',
+    divider: true,
+    sortValue: (p) => clutchSummary(p).won * 100 + clutchSummary(p).played
+  },
   { key: 'total_damage', label: 'DMG', color: 'text-zinc-300', divider: true },
   { key: 'utility_damage', label: 'Utility DMG', color: 'text-zinc-300' },
   { key: 'enemies_flashed', label: 'Flashed', color: 'text-sky-300' }
@@ -226,6 +235,12 @@ const multiKillTiers = [
   { n: 3, color: 'text-zinc-200' },
   { n: 2, color: 'text-zinc-400' }
 ]
+
+// clutches / clutches_won are [1v1, 1v2, 1v3, 1v4, 1v5]; the scoreboard shows only the totals
+const clutchSummary = (player) => {
+  const sum = (arr) => (arr ?? []).reduce((a, b) => a + b, 0)
+  return { played: sum(player.clutches), won: sum(player.clutches_won) }
+}
 
 const multiKills = (player) =>
   multiKillTiers
@@ -308,7 +323,7 @@ const winnerSide = computed(() => {
 
 <template>
   <div class="min-h-screen bg-zinc-950 px-4 py-10 text-zinc-100">
-    <div class="mx-auto max-w-6xl">
+    <div class="mx-auto max-w-7xl">
       <!-- Header -->
       <header class="mb-8">
         <h1 class="text-3xl font-bold tracking-tight">CS2 Demo Analyzer</h1>
@@ -519,6 +534,15 @@ const winnerSide = computed(() => {
                     <span v-else-if="col.type === 'diff'" :class="diffClass(kdDiff(player))">
                       {{ kdDiff(player) > 0 ? '+' : '' }}{{ kdDiff(player) }}
                     </span>
+                    <template v-else-if="col.type === 'clutches'">
+                      <span v-if="clutchSummary(player).played === 0" class="text-zinc-600">—</span>
+                      <span v-else>
+                        <span :class="clutchSummary(player).won > 0 ? 'text-white' : 'text-zinc-400'">{{
+                          clutchSummary(player).won
+                        }}</span>
+                        <span class="text-zinc-600">/{{ clutchSummary(player).played }}</span>
+                      </span>
+                    </template>
                     <template v-else-if="col.type === 'multiKills'">
                       <span v-if="multiKills(player).length === 0" class="text-zinc-600">—</span>
                       <span v-else class="inline-flex gap-2">

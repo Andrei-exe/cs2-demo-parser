@@ -138,6 +138,28 @@ func TestPlayersKASTFromTotals(t *testing.T) {
 	}
 }
 
+func TestPlayersSumsClutches(t *testing.T) {
+	m1 := &models.MatchStats{Players: map[uint64]*models.PlayerStats{
+		1: {Clutches: [5]int{3, 1, 0, 0, 0}, ClutchesWon: [5]int{2, 0, 0, 0, 0}},
+	}}
+	m2 := &models.MatchStats{Players: map[uint64]*models.PlayerStats{
+		1: {Clutches: [5]int{1, 2, 1, 0, 1}, ClutchesWon: [5]int{1, 1, 0, 0, 1}},
+	}}
+
+	got := Players([]*models.MatchStats{m1, m2})
+	if len(got) != 1 {
+		t.Fatalf("got %d players, want 1", len(got))
+	}
+
+	p := got[0]
+	if want := [5]int{4, 3, 1, 0, 1}; p.Clutches != want {
+		t.Errorf("clutches = %v, want %v", p.Clutches, want)
+	}
+	if want := [5]int{3, 1, 0, 0, 1}; p.ClutchesWon != want {
+		t.Errorf("clutches won = %v, want %v", p.ClutchesWon, want)
+	}
+}
+
 func TestPlayersEmpty(t *testing.T) {
 	if got := Players(nil); len(got) != 0 {
 		t.Errorf("got %d players from no matches", len(got))

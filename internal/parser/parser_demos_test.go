@@ -74,6 +74,7 @@ func TestParseDemoInvariants(t *testing.T) {
 			checkMultiKills(t, m)
 			checkTrades(t, m)
 			checkKAST(t, m)
+			checkClutches(t, m)
 		})
 	}
 }
@@ -169,6 +170,44 @@ func checkKAST(t *testing.T, m *models.MatchStats) {
 		if want := percentage(p.RoundsPlayed, p.KASTRounds); p.KAST != want {
 			t.Errorf("player %d (%s): KAST = %d%%, want %d%%", id, p.Name, p.KAST, want)
 		}
+	}
+}
+
+// checkClutches checks that a round has at most two clutches (one per team),
+// that nobody wins more clutches than he played, and that the per-player
+// counters add up to the clutches found in the rounds.
+func checkClutches(t *testing.T, m *models.MatchStats) {
+	t.Helper()
+
+	inRounds := 0
+	for _, r := range m.Rounds {
+		cs := findClutches(r)
+		if len(cs) > 2 {
+			t.Errorf("round %d: %d clutches, want at most 2", r.Number, len(cs))
+		}
+		for _, c := range cs {
+			if _, ok := m.Players[c.player]; ok {
+				inRounds++
+			}
+		}
+	}
+
+	counted := 0
+	for id, p := range m.Players {
+		for i := range p.Clutches {
+			if p.ClutchesWon[i] > p.Clutches[i] {
+				t.Errorf("player %d (%s): won %d 1v%d clutches out of %d", id, p.Name, p.ClutchesWon[i], i+1, p.Clutches[i])
+			}
+			counted += p.Clutches[i]
+		}
+	}
+
+	if counted != inRounds {
+		t.Errorf("players have %d clutches in total, the rounds have %d", counted, inRounds)
+	}
+	// Any real match has clutches; zero means the analyzer isn't running
+	if counted == 0 {
+		t.Error("no clutches in the whole match")
 	}
 }
 
