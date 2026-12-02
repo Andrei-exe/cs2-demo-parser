@@ -55,6 +55,14 @@ func main() {
 		}
 		defer database.Close()
 		log.Println("Connected to Postgres")
+
+		migCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		n, err := database.Migrate(migCtx)
+		cancel()
+		if err != nil {
+			log.Fatalf("Couldn't migrate database: %v", err)
+		}
+		log.Printf("database schema up to date (%d migrations applied)", n)
 	} else {
 		log.Println("no database configured, results are only cached on disk")
 	}

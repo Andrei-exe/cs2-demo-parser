@@ -19,7 +19,8 @@ services:
     environment:
       # Soft limit for the Go GC, a bit under mem_limit so the container isn't OOM-killed
       GOMEMLIMIT: 1800MiB
-      DATABASE_URL: postgres://cs2:${POSTGRES_PASSWORD}@db:5432/cs2?sslmode=disable
+      # Same defaults as the db service below; keep them in sync
+      DATABASE_URL: postgres://${POSTGRES_USER:-demo-parser-dev}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-cs2-demo-parser}?sslmode=disable
     depends_on:
       db:
         condition: service_healthy
@@ -55,16 +56,19 @@ services:
     # chown/su-exec step, which is the only part that needs capabilities
     user: postgres
     <<: *hardening
+    # All three are read only when the pgdata volume is empty (first start);
+    # changing them later means renaming in the DB or recreating the volume
     environment:
-      POSTGRES_USER: cs2
-      POSTGRES_DB: cs2
+      POSTGRES_USER: ${POSTGRES_USER:-demo-parser-dev}
+      POSTGRES_DB: ${POSTGRES_DB:-cs2-demo-parser}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env (see .env.example)}
     # Only for local development (go run ./cmd/api); the api container uses db:5432.
     # 5433 on the host because a native Postgres on Windows already holds 5432
     ports:
       - "127.0.0.1:5433:5432"
     healthcheck:
-      test: ["CMD", "pg_isready", "-U", "cs2", "-d", "cs2"]
+      # $$ = the container's own env vars, so this always matches the values above
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
       interval: 5s
       timeout: 3s
       retries: 10
