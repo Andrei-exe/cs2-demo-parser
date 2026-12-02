@@ -66,7 +66,19 @@ func main() {
 	} else {
 		log.Println("no database configured, results are only cached on disk")
 	}
-	_ = database
+
+	saveToDB := func(hash string, res *models.MatchStats) {
+		if database == nil || hash == "" {
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+
+		// A DB failure is logged, the job still succeeds from the disk cache
+		if err := database.SaveMatch(ctx, hash, parser.Version, res); err != nil {
+			log.Printf("Couldn't save match %s to database: %v", hash, err)
+		}
+	}
 
 	store := jobs.NewStore()
 
@@ -88,6 +100,7 @@ func main() {
 		if err := st.SaveResult(job.Hash, res); err != nil {
 			log.Printf("Couldn't cache result for %s: %v", job.Hash, err)
 		}
+		saveToDB(job.Hash, res)
 	}
 	pool.Start(workCtx)
 
@@ -130,6 +143,7 @@ func main() {
 
 		res, err := st.LoadResult(hash)
 		if err == nil {
+			saveToDB(hash, res) // Fills the DB with results cached before it existed
 			store.SetCached(job.ID, res)
 			log.Printf("job %s served from cache (%s)", job.ID, hash)
 			return c.Status(fiber.StatusAccepted).JSON(fiber.Map{"job_id": job.ID, "cached": true})
