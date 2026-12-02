@@ -19,6 +19,10 @@ services:
     environment:
       # Soft limit for the Go GC, a bit under mem_limit so the container isn't OOM-killed
       GOMEMLIMIT: 1800MiB
+      DATABASE_URL: postgres://cs2:${POSTGRES_PASSWORD}@db:5432/cs2?sslmode=disable
+    depends_on:
+      db:
+        condition: service_healthy
     mem_limit: 2g
     # Go picks GOMAXPROCS from this limit on its own
     cpus: 4
@@ -45,5 +49,34 @@ services:
     logging: *logging
     restart: unless-stopped
 
+  db:
+    image: postgres:18-alpine
+    # Started as the postgres user directly: the entrypoint then skips its
+    # chown/su-exec step, which is the only part that needs capabilities
+    user: postgres
+    <<: *hardening
+    environment:
+      POSTGRES_USER: cs2
+      POSTGRES_DB: cs2
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env (see .env.example)}
+    # Only for local development (go run ./cmd/api); the api container uses db:5432.
+    # 5433 on the host because a native Postgres on Windows already holds 5432
+    ports:
+      - "127.0.0.1:5433:5432"
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "cs2", "-d", "cs2"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    mem_limit: 512m
+    cpus: 2
+    pids_limit: 128
+    volumes:
+      # Postgres 18 images keep data in a versioned subdir of this path
+      - pgdata:/var/lib/postgresql
+    logging: *logging
+    restart: unless-stopped
+
 volumes:
   storage:
+  pgdata:

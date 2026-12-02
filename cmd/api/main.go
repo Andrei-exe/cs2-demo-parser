@@ -12,6 +12,7 @@ import (
 	"syscall"
 	"time"
 
+	"cs2-parser/internal/db"
 	"cs2-parser/internal/jobs"
 	"cs2-parser/internal/models"
 	parser "cs2-parser/internal/parser"
@@ -29,7 +30,12 @@ func main() {
 	shutdownTimeout := flag.Duration("shutdown-timeout", 30*time.Second, "max time to wait for running jobs on shutdown")
 	jobTTL := flag.Duration("job-ttl", 30*time.Minute, "how long finished jobs are kept in memory")
 	storageDir := flag.String("storage", "./storage", "where demos and cached results are kept")
+	dbURL := flag.String("db", "", "Postgres URL (default: $DATABASE_URL; empty = no database)")
 	flag.Parse()
+
+	if *dbURL == "" {
+		*dbURL = os.Getenv("DATABASE_URL")
+	}
 
 	st, err := storage.New(*storageDir, parser.Version)
 	if err != nil {
@@ -38,6 +44,21 @@ func main() {
 	if err := st.ClearTmp(); err != nil {
 		log.Fatalf("Couldn't clear storage tmp: %v", err)
 	}
+
+	var database *db.DB
+	if *dbURL != "" {
+		openCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		database, err = db.Open(openCtx, *dbURL)
+		cancel()
+		if err != nil {
+			log.Fatalf("Couldn't connect to Postgres: %v", err)
+		}
+		defer database.Close()
+		log.Println("Connected to Postgres")
+	} else {
+		log.Println("no database configured, results are only cached on disk")
+	}
+	_ = database
 
 	store := jobs.NewStore()
 

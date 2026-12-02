@@ -4,3 +4,4 @@ uploads/
 /storage/
 CLAUDE.md
 .claude/
+.env
