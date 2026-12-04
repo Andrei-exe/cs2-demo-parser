@@ -4,7 +4,9 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"math"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -260,4 +262,105 @@ func TestSaveMatchRollsBackOnError(t *testing.T) {
 	if ids := playerIDs(t, ctx, d, hash); len(ids) != 0 {
 		t.Errorf("players left behind after a failed save: %v", ids)
 	}
+}
+
+func TestListMatchesNewestFirstWithPaging(t *testing.T) {
+	d, ctx := migratedTest(t)
+
+	// Fixed dates far in the future, so these three are the newest rows even
+	// in a dev database that already holds real matches
+	dates := []string{"2100-01-01", "2100-01-03", "2100-01-02"}
+	hashes := make([]string, len(dates))
+	for i, date := range dates {
+		hashes[i] = testHash(t, d)
+		ms := testMatch()
+		ms.MapName = "de_test_" + date
+		if err := d.SaveMatch(ctx, hashes[i], "1.0.0", ms); err != nil {
+			t.Fatalf("SaveMatch: %v", err)
+		}
+		if _, err := d.pool.Exec(ctx, "UPDATE matches SET created_at = $1 WHERE hash = $2", date, hashes[i]); err != nil {
+			t.Fatalf("set created_at: %v", err)
+		}
+	}
+
+	first, err := d.ListMatches(ctx, 2, 0)
+	if err != nil {
+		t.Fatalf("ListMatches: %v", err)
+	}
+	if len(first) != 2 || first[0].Hash != hashes[1] || first[1].Hash != hashes[2] {
+		t.Fatalf("first page = %v, want the 01-03 and 01-02 matches, newest first", summaryHashes(first))
+	}
+
+	m := first[0]
+	if m.MapName != "de_test_2100-01-03" || m.CT != (models.TeamStats{Name: "Team A", Score: 2}) ||
+		m.T != (models.TeamStats{Name: "Team B", Score: 1}) || m.Rounds != 3 {
+		t.Errorf("summary = %+v, every column must land in its own field", m)
+	}
+	if want := time.Date(2100, 1, 3, 0, 0, 0, 0, time.UTC); !m.CreatedAt.Equal(want) {
+		t.Errorf("created_at = %v, want %v", m.CreatedAt, want)
+	}
+
+	second, err := d.ListMatches(ctx, 1, 2)
+	if err != nil {
+		t.Fatalf("ListMatches page 2: %v", err)
+	}
+	if len(second) != 1 || second[0].Hash != hashes[0] {
+		t.Errorf("offset 2 = %v, want the 01-01 match", summaryHashes(second))
+	}
+}
+
+func TestListMatchesPastTheEndIsEmptyNotNil(t *testing.T) {
+	d, ctx := migratedTest(t)
+
+	got, err := d.ListMatches(ctx, 10, math.MaxInt32)
+	if err != nil {
+		t.Fatalf("ListMatches: %v", err)
+	}
+	// nil would be sent as "matches": null and break the frontend
+	if got == nil || len(got) != 0 {
+		t.Errorf("ListMatches past the end = %#v, want an empty non-nil slice", got)
+	}
+}
+
+func TestGetMatchRoundTrip(t *testing.T) {
+	d, ctx := migratedTest(t)
+	hash := testHash(t, d)
+
+	p := &models.PlayerStats{
+		SteamID: 76561198000000031, Name: "p", Team: "CT", RoundsPlayed: 3, Kills: 2,
+		ADR: 81.5, Rating: 1.12, Clutches: [5]int{1}, ChatMessages: []string{"gg"},
+	}
+	want := testMatch(p)
+	want.Rounds[0].Winner = "CT"
+	want.Rounds[0].Players = []models.RoundPlayer{{SteamID: p.SteamID, Team: "CT", Survived: true}}
+	want.Rounds[0].Kills = []models.Kill{{Time: 12.5, Killer: p.SteamID, KillerTeam: "CT", Victim: 1, VictimTeam: "T", Headshot: true, Weapon: "AK-47"}}
+
+	if err := d.SaveMatch(ctx, hash, "1.0.0", want); err != nil {
+		t.Fatalf("SaveMatch: %v", err)
+	}
+
+	got, err := d.GetMatch(ctx, hash)
+	if err != nil {
+		t.Fatalf("GetMatch: %v", err)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("GetMatch returned a different match than was saved\n got %+v\nwant %+v", got, want)
+	}
+}
+
+func TestGetMatchNotFound(t *testing.T) {
+	d, ctx := migratedTest(t)
+
+	_, err := d.GetMatch(ctx, strings.Repeat("0", 64))
+	if !errors.Is(err, ErrNotFound) {
+		t.Errorf("GetMatch(unknown) error = %v, want ErrNotFound", err)
+	}
+}
+
+func summaryHashes(ms []models.MatchSummary) []string {
+	out := make([]string, len(ms))
+	for i, m := range ms {
+		out[i] = m.Hash[:8]
+	}
+	return out
 }

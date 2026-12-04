@@ -227,6 +227,48 @@ func main() {
 		},
 	}))
 
+	app.Get("/api/matches", func(c fiber.Ctx) error {
+		if database == nil {
+			return c.Status(503).JSON(fiber.Map{"error": "Database not configured"})
+		}
+
+		limit := fiber.Query[int](c, "limit", 20)
+		limit = min(max(limit, 1), 100)
+
+		offset := fiber.Query[int](c, "offset", 0)
+		offset = max(offset, 0)
+
+		dbCtx, cancel := context.WithTimeout(c.Context(), 5*time.Second)
+		defer cancel()
+
+		matches, err := database.ListMatches(dbCtx, limit, offset)
+		if err != nil {
+			log.Printf("list matches: %v", err)
+			return c.Status(500).JSON(fiber.Map{"error": "Couldn't load matches"})
+		}
+
+		return c.JSON(fiber.Map{"matches": matches})
+	})
+
+	app.Get("/api/matches/:hash", func(c fiber.Ctx) error {
+		if database == nil {
+			return c.Status(503).JSON(fiber.Map{"error": "Database not configured"})
+		}
+
+		dbCtx, cancel := context.WithTimeout(c.Context(), 5*time.Second)
+		defer cancel()
+
+		ms, err := database.GetMatch(dbCtx, c.Params("hash"))
+		if errors.Is(err, db.ErrNotFound) {
+			return c.Status(404).JSON(fiber.Map{"error": "Match not found"})
+		} else if err != nil {
+			log.Printf("get match: %v", err)
+			return c.Status(500).JSON(fiber.Map{"error": "Couldn't load match"})
+		}
+
+		return c.JSON(ms)
+	})
+
 	if err := app.Listen(":3000", fiber.ListenConfig{
 		GracefulContext: ctx,
 		ShutdownTimeout: 10 * time.Second,

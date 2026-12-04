@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	"cs2-parser/internal/models"
@@ -29,7 +30,17 @@ const (
 		INSERT INTO match_players (match_hash, steam_id, name, team, rounds_played, kills, deaths, assists, total_damage, headshots, utility_damage, enemies_flashed, opening_kills, opening_deaths, rounds_1k, rounds_2k, rounds_3k, rounds_4k, rounds_5k, trade_kills, traded_deaths, kast_rounds, clutches_1v1, clutches_1v2, clutches_1v3, clutches_1v4, clutches_1v5, clutches_won_1v1, clutches_won_1v2, clutches_won_1v3, clutches_won_1v4, clutches_won_1v5, rating)
 		VALUES (@match_hash, @steam_id, @name, @team, @rounds_played, @kills, @deaths, @assists, @total_damage, @headshots, @utility_damage, @enemies_flashed, @opening_kills, @opening_deaths, @rounds_1k, @rounds_2k, @rounds_3k, @rounds_4k, @rounds_5k, @trade_kills, @traded_deaths, @kast_rounds, @clutches_1v1, @clutches_1v2, @clutches_1v3, @clutches_1v4, @clutches_1v5, @clutches_won_1v1, @clutches_won_1v2, @clutches_won_1v3, @clutches_won_1v4, @clutches_won_1v5, @rating)
 	`
+
+	listMatchesSQL = `
+		SELECT hash, map_name, ct_name, ct_score, t_name, t_score, rounds, created_at
+		FROM matches
+		ORDER BY created_at DESC
+		LIMIT $1 OFFSET $2
+	`
 )
+
+// ErrNotFound is returned when no stored match has the requested hash
+var ErrNotFound = errors.New("match not found")
 
 // Stores a parsed match and its players in the database, replacing any earlier version of it
 func (d *DB) SaveMatch(ctx context.Context, hash, parserVersion string, ms *models.MatchStats) error {
@@ -104,4 +115,44 @@ func (d *DB) SaveMatch(ctx context.Context, hash, parserVersion string, ms *mode
 	}
 
 	return nil
+}
+
+func (d *DB) ListMatches(ctx context.Context, limit, offset int) ([]models.MatchSummary, error) {
+	rows, err := d.pool.Query(ctx, listMatchesSQL, limit, offset)
+	if err != nil {
+		return nil, fmt.Errorf("list matches: %w", err)
+	}
+	defer rows.Close()
+
+	matches := []models.MatchSummary{}
+	for rows.Next() {
+		var m models.MatchSummary
+		if err := rows.Scan(&m.Hash, &m.MapName, &m.CT.Name, &m.CT.Score, &m.T.Name, &m.T.Score, &m.Rounds, &m.CreatedAt); err != nil {
+			return nil, fmt.Errorf("scan match: %w", err)
+		}
+		matches = append(matches, m)
+	}
+
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list matches: %w", err)
+	}
+
+	return matches, nil
+}
+
+func (d *DB) GetMatch(ctx context.Context, hash string) (*models.MatchStats, error) {
+	var stats []byte
+	err := d.pool.QueryRow(ctx, "SELECT stats FROM matches WHERE hash = $1", hash).Scan(&stats)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotFound
+	} else if err != nil {
+		return nil, fmt.Errorf("get match: %w", err)
+	}
+
+	var ms models.MatchStats
+	if err := json.Unmarshal(stats, &ms); err != nil {
+		return nil, fmt.Errorf("unmarshal stats: %w", err)
+	}
+
+	return &ms, nil
 }
