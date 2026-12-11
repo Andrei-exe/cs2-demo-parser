@@ -98,6 +98,11 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
-      # Only checks that both images build, nothing is pushed
+      # Only checks that both images build, nothing is pushed.
+      # Compose requires POSTGRES_PASSWORD even for `build`, because it
+      # interpolates the whole file first; a dummy value is enough here,
+      # no container is started.
       - name: Build images
+        env:
+          POSTGRES_PASSWORD: ciplaceholder
         run: docker compose build
