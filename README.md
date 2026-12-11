@@ -12,8 +12,8 @@ A Counter-Strike 2 demo parser written in Go and built on [`demoinfocs-golang`](
 The project has three parts:
 
 - **cli** (Go) parses one demo, or a whole folder in parallel, from the command line.
-- **api** (Go, Fiber) takes demo uploads, parses them in the background and streams the progress live.
-- **frontend** (Vue + Tailwind) uploads a demo and displays the scoreboard.
+- **api** (Go, Fiber) takes demo uploads, parses them in the background, streams the progress live and keeps every match in PostgreSQL.
+- **frontend** (Vue + Tailwind) uploads a demo and shows the scoreboard, the list of stored matches and a profile for every player.
 
 ## How it works
 
@@ -21,9 +21,11 @@ The project has three parts:
 flowchart LR
     A[Browser<br/>Vue] -->|POST /api/upload| B[api<br/>Go]
     A -->|GET /api/jobs/:id/events| B
+    A -->|GET /api/matches, /api/players| B
     B -->|SHA-256| C[(storage<br/>demos + results)]
     B -->|job queue| D[worker pool]
     D -->|ParseDemo| E[parser<br/>analyzers]
+    B -->|matches + players| G[(PostgreSQL)]
     F[cli<br/>Go] -->|batch.Run| E
 ```
 
@@ -72,18 +74,29 @@ flowchart LR
   - `GET /api/jobs/:id/events` streams the job over Server-Sent Events: `progress` events while it runs, then `done` (with the full result) or `failed` (with the error).
   - The job store is guarded by a `sync.RWMutex`, and a janitor removes finished jobs after a while (30 minutes by default).
   - On `Ctrl+C` or `SIGTERM` it stops accepting uploads, waits for the running parses to finish (30 seconds by default) and aborts the ones that take longer.
+- **database** (optional, PostgreSQL through `pgx`):
+  - With `DATABASE_URL` set, every parsed match is stored in PostgreSQL. Without it, the API works exactly as before and only the disk cache is used.
+  - The schema is created and upgraded at startup by `goose` migrations embedded in the binary (`internal/db/migrations`).
+  - `matches` has one row per demo, keyed by its SHA-256, with the map, the score and the whole result as `jsonb`. `match_players` has one row per player per match with the raw counters (kills, damage, KAST rounds, clutches, ...), indexed by Steam ID.
+  - A match is written in one transaction (an upsert of the match, then its players). Parsing the same demo again, for example after a `parser.Version` bump, replaces it and keeps the date it was first added.
+  - Saving is best effort: if the database is down, the upload still succeeds and the error is logged. Results served from the disk cache are saved too, so demos parsed before the database existed fill it in on their next upload.
+  - A player's profile is summed in SQL over every stored match, then K/D, ADR, KAST, HS% and the rating are recomputed from the totals by the same code the CLI uses (`aggregate.FillRatios`), so both give the same numbers.
+  - A player's match history takes each line straight from the stored match, so it shows exactly what that match's scoreboard showed.
 - **cli:**
   - One demo prints its full stats as JSON.
   - A folder, or several demos, are parsed in parallel with `errgroup` and `SetLimit`, then printed as per-player totals across all matches, best rating first. The table shows maps, rounds, K/D/A, K/D, ADR, HS%, opening duels, utility damage and enemies flashed; `-json` adds everything else (KAST, rating, multi-kills, trades, clutches).
   - Players are grouped by SteamID, so a name change doesn't split a player in two. Ratios like K/D, ADR, HS%, KAST and the rating are recalculated from the totals, not averaged per match. Across matches, ADR and the rating use the rounds each player actually played, so leaving one match early doesn't drag a profile down.
   - A corrupt demo doesn't stop the batch: each demo is parsed with its own `recover`, the failure is printed, and the totals still cover the rest.
   - It can write CPU and allocation profiles for `pprof`.
-- **frontend:**
-  - Upload a `.dem` file and watch a progress bar for the upload, the queue and the parse.
-  - When the parse is done, it shows the scoreboard split by team, in two tabs that both teams share:
+- **frontend** (Vue Router, three pages with their own URLs):
+  - **`/`:** upload a `.dem` file and watch a progress bar for the upload, the queue and the parse. Below, the most recent stored matches (map, teams, score, rounds, date added), with "Load more".
+  - **`/matches/:hash`:** the scoreboard split by team, in two tabs that both teams share. A finished upload opens this page, so every match has a link you can share.
     - **Overview:** K, D, A, +/–, ADR, KAST and the rating (green above 1.10, red below 0.90).
     - **Advanced:** HS%, opening duels, multi-kills, trades, clutches, damage, utility damage and enemies flashed.
-  - Every column can be sorted, and each tab remembers its own sort. Players who missed rounds get a "6/20 rounds played" note under their name.
+    - Every column can be sorted, and each tab remembers its own sort. Players who missed rounds get a "6/20 rounds played" note under their name. Every name links to the player's profile.
+  - **`/players/:steamid`:** totals over every stored match (rating, K/D, ADR, KAST, HS%, opening duels, trades, damage), rounds with 1 to 5 kills, clutches won and played from 1v1 to 1v5, and the match history with the result and the player's line in each match.
+  - Without a database, uploading still works and shows the scoreboard; the match list and the profiles explain that they need `DATABASE_URL`.
+  - Steam IDs are bigger than the numbers JavaScript can hold exactly, so the frontend always handles them as strings.
 
 ## Quick start
 
@@ -94,30 +107,33 @@ The fastest way to run the web interface. You only need [Docker](https://docs.do
 ```bash
 git clone https://github.com/Andrei-exe/cs2-demo-parser.git
 cd cs2-demo-parser
+cp .env.example .env    # then set POSTGRES_PASSWORD (letters and digits only)
 docker compose up -d --build
 ```
 
 Open <http://localhost:8080> and upload a demo.
 
-Two containers run:
+Three containers run:
 
-- **api:** the Go server as a static binary in a distroless image (about 26 MB), running as a non-root user.
+- **api:** the Go server as a static binary in a distroless image (about 26 MB), running as a non-root user. It starts once the database reports healthy.
 - **web:** nginx (the unprivileged image, also non-root) serving the built frontend and forwarding `/api` to the `api` container. Uploads are streamed straight through, and the SSE route has buffering turned off so the progress arrives live.
+- **db:** PostgreSQL 18 (Alpine), started directly as the `postgres` user, with a `pg_isready` healthcheck. The user and database default to `demo-parser-dev` and `cs2-demo-parser`, and can be changed with `POSTGRES_USER` and `POSTGRES_DB` in `.env`. For local development its port is published on `127.0.0.1:5433`.
 
-Demos and cached results are kept in the `storage` volume, so they survive restarts and rebuilds. `GOMEMLIMIT` is set a bit under the container's 2 GB memory limit, so the garbage collector works harder before the container gets close to being killed. `docker compose stop` sends `SIGTERM`, and the API shuts down the same way as with `Ctrl+C`.
+Demos and cached results are kept in the `storage` volume and the database in the `pgdata` volume, so both survive restarts and rebuilds. The password, user and database name are only applied when `pgdata` is first created: changing them later in `.env` needs an `ALTER USER` or a fresh `pgdata` volume. `GOMEMLIMIT` is set a bit under the container's 2 GB memory limit, so the garbage collector works harder before the container gets close to being killed. `docker compose stop` sends `SIGTERM`, and the API shuts down the same way as with `Ctrl+C`.
 
 The containers are locked down a bit:
 
 - The port is bound to `127.0.0.1` only, so the app isn't reachable from the network. Remove `127.0.0.1:` from `ports` in `docker-compose.yml` to open it.
-- Both containers drop all Linux capabilities and run with `no-new-privileges`.
-- CPU, memory and process limits: the API gets 4 CPUs and 2 GB, nginx 1 CPU and 512 MB. Go sets `GOMAXPROCS` from the CPU limit.
+- All containers drop all Linux capabilities and run with `no-new-privileges`.
+- CPU, memory and process limits: the API gets 4 CPUs and 2 GB, nginx 1 CPU and 512 MB, PostgreSQL 2 CPUs and 512 MB. Go sets `GOMAXPROCS` from the CPU limit.
 - Logs rotate at 10 MB, 3 files per container.
 - nginx doesn't send its version (`server_tokens off`).
 
 ```bash
 docker compose logs -f api    # follow the API logs
+docker compose exec db psql -U demo-parser-dev -d cs2-demo-parser   # SQL console
 docker compose stop           # stop, keep the data
-docker compose down -v        # remove the containers and the storage volume
+docker compose down -v        # remove the containers and both volumes (demos and database)
 ```
 
 To change the API flags, edit `command` in `docker-compose.yml`.
@@ -148,6 +164,13 @@ Start the API (port `3000`):
 
 ```bash
 go run ./cmd/api
+```
+
+That runs without a database: uploads work, but nothing is kept beyond the disk cache. To store matches and get profiles, start only the database container and point the API at it:
+
+```bash
+docker compose up -d db
+DATABASE_URL="postgres://demo-parser-dev:<password>@127.0.0.1:5433/cs2-demo-parser?sslmode=disable" go run ./cmd/api
 ```
 
 Then, in another terminal:
@@ -187,6 +210,7 @@ A job goes through `queued`, `running`, then `done` or `failed`.
 | `-shutdown-timeout` | `30s` | How long shutdown waits for running parses |
 | `-job-ttl` | `30m` | How long finished jobs stay in memory |
 | `-storage` | `./storage` | Where demos and cached results are kept |
+| `-db` | `$DATABASE_URL` | PostgreSQL URL; empty runs without a database |
 
 ### CLI flags
 
@@ -206,6 +230,12 @@ Flags must come before the paths.
 | `POST` | `/api/upload` | Upload a demo (multipart field `demo`). Answers `202` with `job_id`, and `cached: true` when the result came from the cache |
 | `GET` | `/api/jobs/:id` | The job's current state, with the result once it is done |
 | `GET` | `/api/jobs/:id/events` | Live updates over Server-Sent Events |
+| `GET` | `/api/matches?limit=20&offset=0` | Stored matches, newest first, without the full stats: `{"matches": [...]}` |
+| `GET` | `/api/matches/:hash` | One stored match with its full stats |
+| `GET` | `/api/players/:steamid` | A player's totals over every stored match |
+| `GET` | `/api/players/:steamid/matches?limit=20&offset=0` | A player's matches, newest first, each with the player's line |
+
+The last four need the database and answer `503` without it. `limit` is capped at 100. An unknown match or player is `404`, an invalid Steam ID `400`; an unknown player's match list is just empty.
 
 ## Useful commands
 
@@ -218,6 +248,7 @@ Flags must come before the paths.
 | Parse one demo | `go run ./cmd/cli ./demos/match.dem` |
 | Parse a folder | `go run ./cmd/cli -workers 4 ./demos` |
 | Run the tests | `go test ./...` |
+| Database tests | `CS2_TEST_DATABASE_URL=postgres://... go test ./internal/db -v` |
 | Parser checks on your own demos | `CS2_BENCH_DEMOS=../../demos go test ./internal/parser -run Invariants -v` |
 | Vet | `go vet ./...` |
 | Benchmark on your own demos | `CS2_BENCH_DEMOS=../../demos go test ./internal/batch -run '^$' -bench . -benchtime 1x` |
@@ -243,6 +274,8 @@ Past 4 workers the gain is small. The profile shows why: almost all the CPU time
 
 Run the tests with `go test ./...`. Every package under `internal/` has tests. In `internal/parser`, the logic of each advanced stat (trades, KAST, clutches, multi-kills) is tested on hand-made rounds, so no demo is needed.
 
+The tests in `internal/db` that need PostgreSQL are skipped unless `CS2_TEST_DATABASE_URL` is set (a separate variable from `DATABASE_URL`, so tests never write to a database by accident). They run the migrations, then check saving, re-saving, rolling back a failed save, paging, and that a profile summed in SQL matches `aggregate.Players` on the same matches. Each test deletes the rows it wrote, so they can run against a development database.
+
 There is also a check on real demos, skipped unless `CS2_BENCH_DEMOS` points at a folder of `.dem` files. It parses each demo and verifies properties that must hold for any match: the score adds up to the number of rounds, nobody dies twice in a round, kills are in time order, nobody has more KAST rounds than rounds played, the multi-kill buckets add up to the kill log, the rating matches its formula, and so on. It also catches an analyzer that was written but never added to `ParseDemo`.
 
 CI runs on every push and pull request to `main`:
@@ -260,23 +293,27 @@ On Windows with `core.autocrlf=true`, `gofmt -l` lists older files because of CR
 ## Repository layout
 
 ```text
-cmd/api/              Fiber HTTP server: uploads, jobs, SSE
+cmd/api/              Fiber HTTP server: uploads, jobs, SSE, read routes
 cmd/cli/              command line: one demo or a batch
 internal/parser/      demo parsing and the analyzers
-internal/models/      data structures (MatchStats, PlayerStats, Round, PlayerTotals)
+internal/models/      data structures (MatchStats, PlayerStats, Round, PlayerTotals, MatchSummary)
+internal/db/          PostgreSQL: connection, goose migrations, matches and player queries
 internal/storage/     content-addressed demo storage and result cache
 internal/jobs/        job store, worker pool, janitor
 internal/batch/       parses several demos in parallel
 internal/aggregate/   per-player totals across matches
 internal/rating/      HLTV 2.0-style rating formula
 frontend/             Vue + Tailwind web interface
+frontend/src/views/   the three pages: home, match, player
+frontend/src/api.js   every call to the API
 frontend/Dockerfile   Vite build, served by nginx
-frontend/nginx.conf   static files + /api proxy (uploads, SSE)
+frontend/nginx.conf   static files + /api proxy (uploads, SSE), unknown paths to index.html
 Dockerfile            API image: multi-stage build to distroless
-docker-compose.yml    api + web services and the storage volume
+docker-compose.yml    api, web and db services, the storage and pgdata volumes
 ```
 
 ## Roadmap
 
-- Database for matches and player profiles across demos.
+- `GET /healthz` and a `-healthcheck` mode for the Docker healthcheck (the distroless image has no curl).
+- Import the results already in the disk cache into the database in one go.
 - Per-round view in the web interface (the rounds and their kill logs are already in the results).

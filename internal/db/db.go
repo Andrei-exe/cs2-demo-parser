@@ -37,7 +37,7 @@ func Open(ctx context.Context, url string) (*DB, error) {
 // Applies all pending migrations and returns how many ran
 func (d *DB) Migrate(ctx context.Context) (int, error) {
 	sqlDB := stdlib.OpenDBFromPool(d.pool)
-	defer sqlDB.Close()
+	defer func() { _ = sqlDB.Close() }()
 
 	fsys, err := fs.Sub(migrations, "migrations")
 	if err != nil {
