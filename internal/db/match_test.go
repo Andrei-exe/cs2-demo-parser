@@ -449,3 +449,68 @@ func TestGetPlayerTotalsNotFound(t *testing.T) {
 		t.Errorf("GetPlayerTotals(unknown) error = %v, want ErrNotFound", err)
 	}
 }
+
+func TestListPlayerMatchesNewestFirstWithOwnLine(t *testing.T) {
+	d, ctx := migratedTest(t)
+
+	const id = 76561198000000051
+	older := &models.PlayerStats{SteamID: id, Name: "p", Team: "CT", RoundsPlayed: 3, Kills: 7, ADR: 99.7, KAST: 67, Rating: 1.4}
+	newer := &models.PlayerStats{SteamID: id, Name: "p", Team: "T", RoundsPlayed: 3, Kills: 1, ADR: 20.3, KAST: 33, Rating: 0.5}
+	stranger := &models.PlayerStats{SteamID: 76561198000000052, Name: "x", Team: "CT"}
+
+	hashes := map[string]string{}
+	for _, m := range []struct {
+		name string
+		ms   *models.MatchStats
+		date string
+	}{
+		{"older", testMatch(older, stranger), "2100-03-01"},
+		{"newer", testMatch(newer), "2100-03-02"},
+		{"without him", testMatch(stranger), "2100-03-03"},
+	} {
+		hash := testHash(t, d)
+		hashes[m.name] = hash
+		if err := d.SaveMatch(ctx, hash, "1.0.0", m.ms); err != nil {
+			t.Fatalf("SaveMatch %s: %v", m.name, err)
+		}
+		if _, err := d.pool.Exec(ctx, "UPDATE matches SET created_at = $1 WHERE hash = $2", m.date, hash); err != nil {
+			t.Fatalf("set created_at: %v", err)
+		}
+	}
+
+	got, err := d.ListPlayerMatches(ctx, id, 10, 0)
+	if err != nil {
+		t.Fatalf("ListPlayerMatches: %v", err)
+	}
+	if len(got) != 2 || got[0].Hash != hashes["newer"] || got[1].Hash != hashes["older"] {
+		t.Fatalf("matches = %d, want his 2 matches newest first (and not the one without him)", len(got))
+	}
+
+	// His line must be the one from that match's JSON, untouched
+	if !reflect.DeepEqual(got[0].Player, newer) || !reflect.DeepEqual(got[1].Player, older) {
+		t.Errorf("player lines =\n %+v\n %+v\nwant the saved PlayerStats of each match", got[0].Player, got[1].Player)
+	}
+	if got[0].MapName != "de_train" || got[0].Rounds != 3 || got[0].CT.Score != 2 {
+		t.Errorf("summary = %+v, want the match summary next to his line", got[0].MatchSummary)
+	}
+
+	page2, err := d.ListPlayerMatches(ctx, id, 1, 1)
+	if err != nil {
+		t.Fatalf("ListPlayerMatches page 2: %v", err)
+	}
+	if len(page2) != 1 || page2[0].Hash != hashes["older"] {
+		t.Errorf("limit 1 offset 1 = %d matches, want only the older one", len(page2))
+	}
+}
+
+func TestListPlayerMatchesUnknownPlayerIsEmptyNotNil(t *testing.T) {
+	d, ctx := migratedTest(t)
+
+	got, err := d.ListPlayerMatches(ctx, 12345, 10, 0)
+	if err != nil {
+		t.Fatalf("ListPlayerMatches: %v", err)
+	}
+	if got == nil || len(got) != 0 {
+		t.Errorf("unknown player = %#v, want an empty non-nil slice", got)
+	}
+}

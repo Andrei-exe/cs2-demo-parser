@@ -234,11 +234,7 @@ func main() {
 			return c.Status(503).JSON(fiber.Map{"error": "Database not configured"})
 		}
 
-		limit := fiber.Query[int](c, "limit", 20)
-		limit = min(max(limit, 1), 100)
-
-		offset := fiber.Query[int](c, "offset", 0)
-		offset = max(offset, 0)
+		limit, offset := pageParams(c)
 
 		dbCtx, cancel := context.WithTimeout(c.Context(), 5*time.Second)
 		defer cancel()
@@ -276,11 +272,8 @@ func main() {
 			return c.Status(503).JSON(fiber.Map{"error": "Database not configured"})
 		}
 
-		// Parsed before touching the DB: "abc" would otherwise reach Postgres
-		// as text for a bigint column and come back as a 500. 0 is "no player"
-		// (bots), and anything past MaxInt64 can't be stored in bigint anyway
-		steamID, err := strconv.ParseUint(c.Params("steamid"), 10, 64)
-		if err != nil || steamID == 0 || steamID > math.MaxInt64 {
+		steamID, ok := parseSteamID(c)
+		if !ok {
 			return c.Status(400).JSON(fiber.Map{"error": "Invalid Steam ID"})
 		}
 
@@ -296,6 +289,31 @@ func main() {
 		}
 
 		return c.JSON(totals)
+	})
+
+	// An unknown player gets an empty list: the profile route above is the
+	// one that answers 404
+	app.Get("/api/players/:steamid/matches", func(c fiber.Ctx) error {
+		if database == nil {
+			return c.Status(503).JSON(fiber.Map{"error": "Database not configured"})
+		}
+
+		steamID, ok := parseSteamID(c)
+		if !ok {
+			return c.Status(400).JSON(fiber.Map{"error": "Invalid Steam ID"})
+		}
+		limit, offset := pageParams(c)
+
+		dbCtx, cancel := context.WithTimeout(c.Context(), 5*time.Second)
+		defer cancel()
+
+		matches, err := database.ListPlayerMatches(dbCtx, steamID, limit, offset)
+		if err != nil {
+			log.Printf("list matches of player %d: %v", steamID, err)
+			return c.Status(500).JSON(fiber.Map{"error": "Couldn't load player matches"})
+		}
+
+		return c.JSON(fiber.Map{"matches": matches})
 	})
 
 	if err := app.Listen(":3000", fiber.ListenConfig{
@@ -315,4 +333,25 @@ func main() {
 		pool.Wait()
 	}
 	log.Println("bye")
+}
+
+// parseSteamID reads the :steamid route param. It's checked before touching
+// the DB: "abc" would otherwise reach Postgres as text for a bigint column and
+// come back as a 500. 0 is "no player" (bots), and anything past MaxInt64
+// can't be stored in bigint anyway.
+func parseSteamID(c fiber.Ctx) (uint64, bool) {
+	steamID, err := strconv.ParseUint(c.Params("steamid"), 10, 64)
+	if err != nil || steamID == 0 || steamID > math.MaxInt64 {
+		return 0, false
+	}
+	return steamID, true
+}
+
+// pageParams reads ?limit= and ?offset= for list routes. Missing or
+// non-numeric values fall back to the defaults; limit is capped so one
+// request can't ask for the whole table.
+func pageParams(c fiber.Ctx) (limit, offset int) {
+	limit = min(max(fiber.Query[int](c, "limit", 20), 1), 100)
+	offset = max(fiber.Query[int](c, "offset", 0), 0)
+	return limit, offset
 }

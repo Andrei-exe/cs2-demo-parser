@@ -62,6 +62,21 @@ const (
 		WHERE mp.steam_id = $1
 		GROUP BY mp.steam_id
 	`
+
+	// The player's line comes straight from the match JSON, so it's exactly
+	// what the scoreboard showed (per-match ADR over all match rounds etc.)
+	// with nothing recomputed. Keys of "players" are strings (Go writes
+	// map[uint64] keys as text), hence ::text: jsonb -> bigint doesn't exist
+	// (query error), and with an int -> would index a JSON array, so NULL.
+	playerMatchesSQL = `
+		SELECT m.hash, m.map_name, m.ct_name, m.ct_score, m.t_name, m.t_score, m.rounds, m.created_at,
+		       m.stats->'players'->(mp.steam_id::text)
+		FROM match_players mp
+		JOIN matches m ON m.hash = mp.match_hash
+		WHERE mp.steam_id = $1
+		ORDER BY m.created_at DESC
+		LIMIT $2 OFFSET $3
+	`
 )
 
 // ErrNotFound is returned when the requested match or player isn't stored
@@ -209,4 +224,32 @@ func (d *DB) GetPlayerTotals(ctx context.Context, steamID uint64) (*models.Playe
 
 	aggregate.FillRatios(t)
 	return t, nil
+}
+
+// ListPlayerMatches returns the stored matches a player took part in, newest
+// first, each with that player's own line. An unknown player gets an empty
+// list, not ErrNotFound: the profile route is where a 404 belongs.
+func (d *DB) ListPlayerMatches(ctx context.Context, steamID uint64, limit, offset int) ([]models.PlayerMatch, error) {
+	rows, err := d.pool.Query(ctx, playerMatchesSQL, steamID, limit, offset)
+	if err != nil {
+		return nil, fmt.Errorf("list player matches %d: %w", steamID, err)
+	}
+	defer rows.Close()
+
+	matches := []models.PlayerMatch{}
+	for rows.Next() {
+		var pm models.PlayerMatch
+		// pgx decodes the jsonb column straight into *models.PlayerStats
+		if err := rows.Scan(&pm.Hash, &pm.MapName, &pm.CT.Name, &pm.CT.Score, &pm.T.Name, &pm.T.Score,
+			&pm.Rounds, &pm.CreatedAt, &pm.Player); err != nil {
+			return nil, fmt.Errorf("scan player match: %w", err)
+		}
+		matches = append(matches, pm)
+	}
+
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list player matches %d: %w", steamID, err)
+	}
+
+	return matches, nil
 }
