@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 
+	"cs2-parser/internal/aggregate"
 	"cs2-parser/internal/models"
 
 	"github.com/jackc/pgx/v5"
@@ -37,10 +38,34 @@ const (
 		ORDER BY created_at DESC
 		LIMIT $1 OFFSET $2
 	`
+
+	// Only counters are summed: ratios and rating are recomputed from the sums
+	// by aggregate.FillRatios. GROUP BY makes an unknown player return no row
+	// (instead of one row of NULL sums). The name is the one from the newest
+	// match, like aggregate.Players. Column order = Scan order in GetPlayerTotals.
+	playerTotalsSQL = `
+		SELECT
+			(array_agg(mp.name ORDER BY m.created_at DESC))[1],
+			count(*),
+			sum(mp.rounds_played),
+			sum(mp.kills), sum(mp.deaths), sum(mp.assists),
+			sum(mp.total_damage), sum(mp.headshots),
+			sum(mp.utility_damage), sum(mp.enemies_flashed),
+			sum(mp.opening_kills), sum(mp.opening_deaths),
+			sum(mp.rounds_1k), sum(mp.rounds_2k), sum(mp.rounds_3k), sum(mp.rounds_4k), sum(mp.rounds_5k),
+			sum(mp.trade_kills), sum(mp.traded_deaths),
+			sum(mp.kast_rounds),
+			sum(mp.clutches_1v1), sum(mp.clutches_1v2), sum(mp.clutches_1v3), sum(mp.clutches_1v4), sum(mp.clutches_1v5),
+			sum(mp.clutches_won_1v1), sum(mp.clutches_won_1v2), sum(mp.clutches_won_1v3), sum(mp.clutches_won_1v4), sum(mp.clutches_won_1v5)
+		FROM match_players mp
+		JOIN matches m ON m.hash = mp.match_hash
+		WHERE mp.steam_id = $1
+		GROUP BY mp.steam_id
+	`
 )
 
-// ErrNotFound is returned when no stored match has the requested hash
-var ErrNotFound = errors.New("match not found")
+// ErrNotFound is returned when the requested match or player isn't stored
+var ErrNotFound = errors.New("not found")
 
 // Stores a parsed match and its players in the database, replacing any earlier version of it
 func (d *DB) SaveMatch(ctx context.Context, hash, parserVersion string, ms *models.MatchStats) error {
@@ -155,4 +180,33 @@ func (d *DB) GetMatch(ctx context.Context, hash string) (*models.MatchStats, err
 	}
 
 	return &ms, nil
+}
+
+// GetPlayerTotals sums a player's stats over every stored match, with the
+// ratios and rating recomputed from the totals (same as aggregate.Players).
+// Returns ErrNotFound if the player isn't in any stored match.
+func (d *DB) GetPlayerTotals(ctx context.Context, steamID uint64) (*models.PlayerTotals, error) {
+	t := &models.PlayerTotals{SteamID: steamID}
+	err := d.pool.QueryRow(ctx, playerTotalsSQL, steamID).Scan(
+		&t.Name,
+		&t.Matches,
+		&t.Rounds,
+		&t.Kills, &t.Deaths, &t.Assists,
+		&t.TotalDamage, &t.Headshots,
+		&t.UtilityDamage, &t.EnemiesFlashed,
+		&t.OpeningKills, &t.OpeningDeaths,
+		&t.Rounds1K, &t.Rounds2K, &t.Rounds3K, &t.Rounds4K, &t.Rounds5K,
+		&t.TradeKills, &t.TradedDeaths,
+		&t.KASTRounds,
+		&t.Clutches[0], &t.Clutches[1], &t.Clutches[2], &t.Clutches[3], &t.Clutches[4],
+		&t.ClutchesWon[0], &t.ClutchesWon[1], &t.ClutchesWon[2], &t.ClutchesWon[3], &t.ClutchesWon[4],
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotFound
+	} else if err != nil {
+		return nil, fmt.Errorf("player totals %d: %w", steamID, err)
+	}
+
+	aggregate.FillRatios(t)
+	return t, nil
 }

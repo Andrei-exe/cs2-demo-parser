@@ -74,23 +74,7 @@ func Players(matches []*models.MatchStats) []*models.PlayerTotals {
 
 	totals := make([]*models.PlayerTotals, 0, len(byID))
 	for _, t := range byID {
-		t.KD = ratio(t.Kills, t.Deaths, 2)
-		if t.Deaths == 0 {
-			// No deaths: K/D is conventionally just the kill count
-			t.KD = float64(t.Kills)
-		}
-		t.ADR = ratio(t.TotalDamage, t.Rounds, 1)
-		t.HeadshotPercentage = percentage(t.Kills, t.Headshots)
-		t.OpeningSuccess = percentage(t.OpeningKills+t.OpeningDeaths, t.OpeningKills)
-		t.KAST = percentage(t.Rounds, t.KASTRounds)
-		t.Rating = rating.Compute(rating.Input{
-			Kills:      t.Kills,
-			Deaths:     t.Deaths,
-			Assists:    t.Assists,
-			KASTRounds: t.KASTRounds,
-			Damage:     t.TotalDamage,
-			Rounds:     t.Rounds,
-		})
+		FillRatios(t)
 		totals = append(totals, t)
 	}
 
@@ -103,6 +87,30 @@ func Players(matches []*models.MatchStats) []*models.PlayerTotals {
 	})
 
 	return totals
+}
+
+// FillRatios computes t's derived stats (K/D, ADR, HS%, opening success,
+// KAST%, rating) from its summed counters, which must already be set.
+// Shared by Players and by the database, so a profile built either way
+// comes out the same.
+func FillRatios(t *models.PlayerTotals) {
+	t.KD = ratio(t.Kills, t.Deaths, 2)
+	if t.Deaths == 0 {
+		// No deaths: K/D is conventionally just the kill count
+		t.KD = float64(t.Kills)
+	}
+	t.ADR = ratio(t.TotalDamage, t.Rounds, 1)
+	t.HeadshotPercentage = percentage(t.Kills, t.Headshots)
+	t.OpeningSuccess = percentage(t.OpeningKills+t.OpeningDeaths, t.OpeningKills)
+	t.KAST = percentage(t.Rounds, t.KASTRounds)
+	t.Rating = rating.Compute(rating.Input{
+		Kills:      t.Kills,
+		Deaths:     t.Deaths,
+		Assists:    t.Assists,
+		KASTRounds: t.KASTRounds,
+		Damage:     t.TotalDamage,
+		Rounds:     t.Rounds,
+	})
 }
 
 // ratio returns a/b rounded to the given number of decimals, or 0 when b is 0.

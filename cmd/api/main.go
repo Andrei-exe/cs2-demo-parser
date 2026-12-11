@@ -5,9 +5,11 @@ import (
 	"errors"
 	"flag"
 	"log"
+	"math"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -267,6 +269,33 @@ func main() {
 		}
 
 		return c.JSON(ms)
+	})
+
+	app.Get("/api/players/:steamid", func(c fiber.Ctx) error {
+		if database == nil {
+			return c.Status(503).JSON(fiber.Map{"error": "Database not configured"})
+		}
+
+		// Parsed before touching the DB: "abc" would otherwise reach Postgres
+		// as text for a bigint column and come back as a 500. 0 is "no player"
+		// (bots), and anything past MaxInt64 can't be stored in bigint anyway
+		steamID, err := strconv.ParseUint(c.Params("steamid"), 10, 64)
+		if err != nil || steamID == 0 || steamID > math.MaxInt64 {
+			return c.Status(400).JSON(fiber.Map{"error": "Invalid Steam ID"})
+		}
+
+		dbCtx, cancel := context.WithTimeout(c.Context(), 5*time.Second)
+		defer cancel()
+
+		totals, err := database.GetPlayerTotals(dbCtx, steamID)
+		if errors.Is(err, db.ErrNotFound) {
+			return c.Status(404).JSON(fiber.Map{"error": "Player not found"})
+		} else if err != nil {
+			log.Printf("get player %d: %v", steamID, err)
+			return c.Status(500).JSON(fiber.Map{"error": "Couldn't load player"})
+		}
+
+		return c.JSON(totals)
 	})
 
 	if err := app.Listen(":3000", fiber.ListenConfig{

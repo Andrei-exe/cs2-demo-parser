@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"cs2-parser/internal/aggregate"
 	"cs2-parser/internal/models"
 )
 
@@ -363,4 +364,88 @@ func summaryHashes(ms []models.MatchSummary) []string {
 		out[i] = m.Hash[:8]
 	}
 	return out
+}
+
+func TestGetPlayerTotalsMatchesAggregate(t *testing.T) {
+	d, ctx := migratedTest(t)
+
+	const id = 76561198000000041
+	older := testMatch(
+		&models.PlayerStats{
+			SteamID: id, Name: "old name", Team: "CT", RoundsPlayed: 3,
+			Kills: 4, Deaths: 2, Assists: 1, TotalDamage: 310, Headshots: 2,
+			UtilityDamage: 12, EnemiesFlashed: 3, OpeningKills: 1, OpeningDeaths: 1,
+			Rounds1K: 1, Rounds2K: 1, Rounds3K: 0, Rounds4K: 0, Rounds5K: 0,
+			TradeKills: 1, TradedDeaths: 0, KASTRounds: 2,
+			Clutches: [5]int{1, 1, 0, 0, 0}, ClutchesWon: [5]int{1, 0, 0, 0, 0},
+			Rating: 1.5,
+		},
+		// Someone else in the same match: must not leak into the sums
+		&models.PlayerStats{SteamID: 76561198000000042, Name: "other", Team: "T", RoundsPlayed: 3, Kills: 9},
+	)
+	newer := testMatch(&models.PlayerStats{
+		SteamID: id, Name: "new name", Team: "T", RoundsPlayed: 2,
+		Kills: 1, Deaths: 2, Assists: 0, TotalDamage: 95, Headshots: 1,
+		UtilityDamage: 0, EnemiesFlashed: 1, OpeningKills: 0, OpeningDeaths: 1,
+		Rounds1K: 1, TradeKills: 0, TradedDeaths: 1, KASTRounds: 1,
+		Clutches: [5]int{0, 0, 0, 0, 1}, ClutchesWon: [5]int{0, 0, 0, 0, 1},
+		Rating: 0.6,
+	})
+
+	// The newer match is saved first: the name must follow created_at, not
+	// insertion order
+	for _, m := range []struct {
+		ms   *models.MatchStats
+		date string
+	}{{newer, "2100-02-02"}, {older, "2100-02-01"}} {
+		hash := testHash(t, d)
+		if err := d.SaveMatch(ctx, hash, "1.0.0", m.ms); err != nil {
+			t.Fatalf("SaveMatch: %v", err)
+		}
+		if _, err := d.pool.Exec(ctx, "UPDATE matches SET created_at = $1 WHERE hash = $2", m.date, hash); err != nil {
+			t.Fatalf("set created_at: %v", err)
+		}
+	}
+
+	got, err := d.GetPlayerTotals(ctx, id)
+	if err != nil {
+		t.Fatalf("GetPlayerTotals: %v", err)
+	}
+
+	// aggregate.Players keeps the name of the last match in the slice, so
+	// oldest first gives the same "newest name wins" rule
+	var want *models.PlayerTotals
+	for _, p := range aggregate.Players([]*models.MatchStats{older, newer}) {
+		if p.SteamID == id {
+			want = p
+		}
+	}
+	if want == nil {
+		t.Fatal("aggregate.Players didn't return the player")
+	}
+
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("DB totals differ from aggregate.Players on the same matches\n got %+v\nwant %+v", got, want)
+	}
+	// Spelled out too, so a failure says what broke without diffing structs
+	if got.Name != "new name" || got.Matches != 2 || got.Rounds != 5 || got.Kills != 5 {
+		t.Errorf("name %q, matches %d, rounds %d, kills %d; want \"new name\", 2, 5, 5",
+			got.Name, got.Matches, got.Rounds, got.Kills)
+	}
+	if got.Clutches != [5]int{1, 1, 0, 0, 1} || got.ClutchesWon != [5]int{1, 0, 0, 0, 1} {
+		t.Errorf("clutches %v won %v, want [1 1 0 0 1] [1 0 0 0 1]", got.Clutches, got.ClutchesWon)
+	}
+	if got.Rating == 0 || got.ADR != 81 {
+		t.Errorf("rating %v, ADR %v: ratios must be recomputed from the sums (ADR 405/5 = 81)", got.Rating, got.ADR)
+	}
+}
+
+func TestGetPlayerTotalsNotFound(t *testing.T) {
+	d, ctx := migratedTest(t)
+
+	// No real SteamID64 is this small
+	_, err := d.GetPlayerTotals(ctx, 12345)
+	if !errors.Is(err, ErrNotFound) {
+		t.Errorf("GetPlayerTotals(unknown) error = %v, want ErrNotFound", err)
+	}
 }
